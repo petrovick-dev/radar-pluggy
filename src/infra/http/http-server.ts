@@ -7,6 +7,7 @@ import { readPluggyAccountStatementHandler } from '../../adapters/handlers/read-
 import { createAuthenticateMiddleware } from './middleware/authenticate.middleware.js'
 import { createRequestScopeMiddleware } from './middleware/request-scope.middleware.js'
 import { createHttpBoundaryMiddleware } from './middleware/http-boundary.middleware.js'
+import { createHttpLoggerMiddleware } from './middleware/http-logger.middleware.js'
 import type { AppContainerInstance } from '../bootstrap/register.js'
 import type { Config } from '../config/config.js'
 import { createLoadPluggyHistoryHandler } from '../../adapters/handlers/load-pluggy-history.handler.js'
@@ -31,13 +32,32 @@ export interface HttpServerDependencies {
 // aqui: todos saem do escopo da requisição.
 export function createHttpServer(deps: HttpServerDependencies): Express {
   const app = express()
+  // Um proxy confiável na frente (ingresso HTTP do Railway): faz `req.ip` resolver o IP externo
+  // acrescentado pelo proxy em `X-Forwarded-For` em vez do endereço interno `100.64.x`.
+  app.set('trust proxy', 1)
   app.use(createHttpBoundaryMiddleware(deps.corsAllowedOrigins ?? []))
-  app.use(express.json())
 
   const authenticate = createAuthenticateMiddleware(deps.jwtSecret, deps.sessionIntrospection)
-  // Escopo de container por request, antes de qualquer rota: é dele que sai a transação, o logger e
-  // os casos de uso daquela unidade de trabalho — inclusive os que o middleware de autenticação usa.
+  // Escopo de container e logger HTTP vêm ANTES dos parsers de corpo: até uma requisição recusada por
+  // JSON malformado (`400`) ou corpo acima de 16 KB (`413`) recebe `uuid` e emite `HTTP request
+  // started`/`finished`.
   app.use(createRequestScopeMiddleware(deps.container))
+  app.use(createHttpLoggerMiddleware())
+
+  // Webhook da Pluggy vem ANTES do `express.json()` global: precisa dos bytes brutos originais (até
+  // 16 KB) tanto para a auditoria pré-validação em `radar_pluggy_webhook_delivery_raw` (inclusive se o
+  // JSON vier malformado) quanto para verificar `X-Pluggy-Signature` sobre `<t>.<rawBody>`.
+  app.post(
+    '/webhooks/pluggy',
+    express.raw({ type: () => true, limit: '16kb' }),
+    createPluggyWebhookHandler(deps.container, (container) =>
+      drainInBackground(container, 'WEBHOOK', (error) => {
+        container.resolve('logger').error('falha ao drenar webhook', { err: error })
+      }),
+    ),
+  )
+
+  app.use(express.json())
 
   // Sem JWT: é a plataforma (Railway) quem chama, não um titular — `.railway/railway.ts` →
   // `healthcheck`.
@@ -90,29 +110,20 @@ export function createHttpServer(deps: HttpServerDependencies): Express {
   // contrato já fixado pelo `oplab-radar-front`).
   app.get('/accounts/:accountId/transactions', authenticate, readPluggyAccountStatementHandler)
 
-  // Webhook da Pluggy: sem JWT (quem autentica é o segredo de entrada da credencial, comparado
-  // em tempo constante), responde 2xx com o evento já persistido e drena depois da resposta.
-  app.post(
-    '/webhooks/pluggy',
-    createPluggyWebhookHandler(deps.container, (container) =>
-      drainInBackground(container, 'WEBHOOK', (error) => {
-        container.resolve('logger').error('falha ao drenar webhook', { err: error })
-      }),
-    ),
-  )
-
   // Provisionar/corrigir webhook de credencial já cadastrada — decisão explícita do titular.
   app.post('/webhooks/pluggy/reconcile', authenticate, reconcilePluggyWebhookHandler)
 
-  // Fronteira de erro do próprio Express: `express.json()` lança antes de qualquer rota ou
-  // middleware de aplicação rodar quando o corpo não é JSON válido — sem isto, o handler padrão do
-  // Express responde HTML com stack trace completo (caminho absoluto do servidor incluído),
-  // quebrando o contrato {errorType, extras} que o oplab-radar-front espera de todo endpoint
-  // (achado do engenheiro-pluggy-connector). Precisa de 4 parâmetros e vir por último — é assim que
-  // o Express reconhece middleware de erro.
+  // Fronteira de erro do próprio Express: `express.json()` e `express.raw()` lançam antes da rota
+  // quando o corpo não é JSON válido ou excede o limite — sem isto, o handler padrão do Express
+  // responde HTML com stack trace completo, quebrando o contrato `{ errorType }` esperado. Precisa de
+  // 4 parâmetros e vir por último — é assim que o Express reconhece middleware de erro.
   app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
     if (res.headersSent) {
       next(err)
+      return
+    }
+    if (isPayloadTooLargeError(err)) {
+      res.status(413).json({ errorType: 'PLUGGY_WEBHOOK_PAYLOAD_TOO_LARGE' })
       return
     }
     if (err instanceof SyntaxError && 'body' in err) {
@@ -123,4 +134,8 @@ export function createHttpServer(deps: HttpServerDependencies): Express {
   })
 
   return app
+}
+
+function isPayloadTooLargeError(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && 'type' in err && (err as { type: unknown }).type === 'entity.too.large'
 }

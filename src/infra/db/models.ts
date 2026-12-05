@@ -26,6 +26,7 @@ import { definePluggyAccountRawModel } from './models/pluggy-account-raw-model.j
 import { definePluggyAccountTransactionRawModel } from './models/pluggy-account-transaction-raw-model.js'
 import { definePluggyInvestmentTransactionRawModel } from './models/pluggy-investment-transaction-raw-model.js'
 import { definePluggyLoanRawModel } from './models/pluggy-loan-raw-model.js'
+import { definePluggyWebhookDeliveryRawModel } from './models/pluggy-webhook-delivery-raw-model.js'
 
 // Agregado de banco do processo, no mesmo formato do `oplab-radar-api` (`infra/db/models.ts`:
 // `{ Sequelize, connections, models }`) — é esse formato que `DefaultInteractorGatewayImpl` consome
@@ -59,6 +60,7 @@ export type ModelMap = {
   pluggyAccountTransactionRaw: ReturnType<typeof definePluggyAccountTransactionRawModel>
   pluggyInvestmentTransactionRaw: ReturnType<typeof definePluggyInvestmentTransactionRawModel>
   pluggyLoanRaw: ReturnType<typeof definePluggyLoanRawModel>
+  pluggyWebhookDeliveryRaw: ReturnType<typeof definePluggyWebhookDeliveryRawModel>
 }
 
 export type DB = {
@@ -105,6 +107,7 @@ export function loadModels(config: DatabaseConnectionConfig): DB {
       pluggyAccountTransactionRaw: definePluggyAccountTransactionRawModel(main),
       pluggyInvestmentTransactionRaw: definePluggyInvestmentTransactionRawModel(main),
       pluggyLoanRaw: definePluggyLoanRawModel(main),
+      pluggyWebhookDeliveryRaw: definePluggyWebhookDeliveryRawModel(main),
     },
   }
 

@@ -39,12 +39,18 @@ const ALLOWED_CONTEXT_KEYS = new Set([
   'uuid',
   'requestId',
   'messageType',
+  'eventId',
   'itemId',
+  'clientId',
+  'triggeredBy',
   'credentialId',
   'personId',
   'durationMs',
   'event',
   'produto',
+  'sourceIp',
+  'forwardedFor',
+  'userAgent',
 ])
 
 const ALLOWED_EXTRA_KEYS = new Set([
@@ -64,6 +70,18 @@ const ALLOWED_EXTRA_KEYS = new Set([
   'credentialId',
   'itemId',
   'personId',
+  'method',
+  'path',
+  'route',
+  'durationMs',
+  'sourceIp',
+  'forwardedFor',
+  'userAgent',
+  'reason',
+  'hmac',
+  'httpStatus',
+  'alreadyKnown',
+  'deliveryId',
 ])
 
 const ALLOWED_DETAIL_KEYS = new Set([

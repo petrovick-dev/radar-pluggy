@@ -9,7 +9,7 @@ import { instrumentPluggyClient } from './pluggy-call-instrumentation.js'
 
 // União discriminada em vez de `PluggyCredential | undefined` interno: o "por que faltou" precisa
 // sobreviver até quem chama, e é o compilador que garante que os dois casos foram tratados.
-type ItemCredentialResolution =
+export type ItemCredentialResolution =
   | { credential: PluggyCredential }
   | { missing: 'LINK' }
   | { missing: 'CREDENTIAL'; credentialId: number }
@@ -40,9 +40,14 @@ export class PluggyItemCredentialResolver {
     this.pluggyCallRecorder = params.pluggyCallRecorder
   }
 
-  // Variante que não lança, para quem precisa recusar sem contar ao chamador *por que* recusou — o
-  // handler do webhook devolve a mesma resposta para "item desconhecido" e "assinatura inválida", de
-  // propósito. Ausência é `undefined`; falha de banco continua estourando, nunca vira "não achei".
+  // Variante para quem precisa distinguir no log interno se faltou o vínculo em
+  // `radar_pluggy_credential_items` (`LINK`) ou a credencial apontada (`CREDENTIAL`), sem lançar.
+  async resolveCredentialFor(itemId: string): Promise<ItemCredentialResolution> {
+    return this.resolve(itemId)
+  }
+
+  // Variante que não lança, para quem trata as duas ausências como `undefined`. Falha de banco
+  // continua estourando, nunca vira "não achei".
   async findCredentialFor(itemId: string): Promise<PluggyCredential | undefined> {
     const resolution = await this.resolve(itemId)
     return 'credential' in resolution ? resolution.credential : undefined

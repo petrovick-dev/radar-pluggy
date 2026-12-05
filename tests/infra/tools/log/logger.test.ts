@@ -105,4 +105,57 @@ describe('Logger com allowlist estrita', () => {
     })
     expect(output).not.toContain('nao-deve-aparecer')
   })
+
+  it('permite os metadados explícitos de auditoria do webhook e descarta segredos, assinatura e corpo bruto', () => {
+    let output = ''
+    const logger = createLogger((_level, line) => {
+      output = line
+    })
+
+    logger.addContext({
+      uuid: 'uuid-1',
+      messageType: 'ACCEPT_PLUGGY_WEBHOOK',
+      eventId: 'evt-1',
+      itemId: 'item-1',
+      clientId: 'client-1',
+      triggeredBy: 'SYNC',
+      sourceIp: '52.67.145.81',
+      forwardedFor: '52.67.145.81',
+      userAgent: 'Pluggy/1.0',
+      providedSecret: 'segredo-nao-pode-sair',
+      rawBody: '{"corpo":"bruto"}',
+    })
+
+    logger.error('Notificação recusada', {
+      reason: 'ITEM_NOT_LINKED',
+      hmac: 'VALID',
+      httpStatus: 503,
+      deliveryId: 77,
+      signatureHeader: 't=1,v1=assinatura-secreta',
+    })
+
+    const parsed = JSON.parse(output)
+    expect(parsed).toMatchObject({
+      level: 'error',
+      message: 'Notificação recusada',
+      uuid: 'uuid-1',
+      messageType: 'ACCEPT_PLUGGY_WEBHOOK',
+      eventId: 'evt-1',
+      itemId: 'item-1',
+      clientId: 'client-1',
+      triggeredBy: 'SYNC',
+      sourceIp: '52.67.145.81',
+      forwardedFor: '52.67.145.81',
+      userAgent: 'Pluggy/1.0',
+      extra: {
+        reason: 'ITEM_NOT_LINKED',
+        hmac: 'VALID',
+        httpStatus: 503,
+        deliveryId: 77,
+      },
+    })
+    expect(output).not.toContain('segredo-nao-pode-sair')
+    expect(output).not.toContain('assinatura-secreta')
+    expect(output).not.toContain('{"corpo":"bruto"}')
+  })
 })

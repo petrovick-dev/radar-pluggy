@@ -87,6 +87,15 @@ export class PluggyCredentialRep {
     return row ? toEntity(row.get(), this.credentialEncryptionKey) : undefined
   }
 
+  async findByClientId(clientId: string): Promise<PluggyCredential | undefined> {
+    const transaction = this.getTransaction(DB_NAMES.MAIN)
+    const row = await this.model.findOne({
+      where: { client_id: clientId },
+      ...(transaction ? { transaction } : {}),
+    })
+    return row ? toEntity(row.get(), this.credentialEncryptionKey) : undefined
+  }
+
   async findByPersonId(personId: number): Promise<PluggyCredential[]> {
     const transaction = this.getTransaction(DB_NAMES.MAIN)
     const rows = await this.model.findAll({

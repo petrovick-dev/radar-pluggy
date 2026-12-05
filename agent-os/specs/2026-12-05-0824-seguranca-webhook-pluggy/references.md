@@ -1,0 +1,12 @@
+# Referências
+
+- [Composição do servidor Express](../../../src/infra/http/http-server.ts), [escopo de requisição](../../../src/infra/http/middleware/request-scope.middleware.ts) e [logger HTTP da Radar API](../../../../oplab-radar-api/src/infra/http/middleware/logger.ts).
+- [Handler do webhook](../../../src/adapters/handlers/pluggy-webhook.handler.ts), [aceitação e aviso](../../../src/interactors/pluggy-webhook/accept/accept-pluggy-webhook.interactor.ts) e [verificação do segredo](../../../src/adapters/gateways/pluggy-webhook/accept-pluggy-webhook.impl.ts).
+- [Resolução de item e credencial](../../../src/adapters/gateways/pluggy-item-credential.resolver.ts), [reconstituição dos metadados do webhook](../../../src/adapters/repositories/pluggy-credential.rep.ts) e [provisionamento](../../../src/adapters/gateways/pluggy-webhook.provisioner.ts).
+- [Modelo da fila de eventos](../../../src/infra/db/models/pluggy-webhook-event-model.ts), [repositório idempotente](../../../src/adapters/repositories/pluggy-webhook-event.rep.ts) e [renomeação para radar_pluggy_webhook_events](../../../src/infra/db/migrations/20260907090000-renomear-tabelas-pluggy-connector-para-radar-pluggy.cjs).
+- [Regras de arquitetura](../../../.agents/skills/arquitetura-camadas/SKILL.md), [modelagem de dados](../../../.agents/skills/modelagem-de-dados/SKILL.md) e [guia do revisor estrutural](../../../.claude/agents/arquiteto-radar-pluggy.md).
+- [OpenSearch Discover](https://opensearch.petrovick.dev/app/data-explorer/discover/), índice `radar-pluggy-logs-staging`, filtro `messageType: "ACCEPT_PLUGGY_WEBHOOK"`.
+- [Radar Pluggy no Railway](https://railway.com/project/f9764687-3c4d-4740-9aca-5dfe3895d75d/service/47f44a70-b4d7-411f-b867-74c8ef4877e1?environmentId=13c127e3-bf0d-497a-800e-5501d7a554ea), logs HTTP em staging, método `POST`, rota `/webhooks/pluggy`, status `401`.
+- [Configuração da aplicação na Pluggy](https://dashboard.pluggy.ai/applications/5c9b2be3-5b13-4dcc-83e0-c1a4da31a607) e [histórico de entregas](https://dashboard.pluggy.ai/events).
+- [IPs de origem](https://docs.pluggy.ai/en/docs/developer-tools/webhooks-ref#responding-to-notifications) e [HMAC e reentregas](https://docs.pluggy.ai/pt/docs/developer-tools/webhook-security).
+- [Regras de borda do Railway](https://docs.railway.com/networking/edge-rules) e [garantias de IP do ingresso público](https://station.railway.com/questions/railway-http-ingress-and-trusted-client-a25955eb).

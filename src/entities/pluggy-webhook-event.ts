@@ -18,6 +18,10 @@ const OBSERVATION_REFRESH_EVENTS = new Set([
   'item/login_succeeded',
 ])
 const TERMINAL_EVENTS = new Set(['item/deleted'])
+// Eventos globais de conector documentados pela Pluggy sem `itemId` no payload: não entram na fila
+// operacional (`radar_pluggy_webhook_events.item_id` é NOT NULL) e, uma vez autenticados, encerram
+// com `204 EVENT_IGNORED`. Vocabulário fechado — evento desconhecido sem `itemId` continua recusado.
+const ITEMLESS_IGNORED_EVENTS = new Set(['connector/status_updated'])
 
 // Estados possíveis de um evento na inbox (design.md D7). `SUCCEEDED` é terminal; `PENDING` e
 // `PROCESSING` são de trabalho. Não existe `FAILED` terminal de propósito: falha devolve o evento a
@@ -75,6 +79,10 @@ export class PluggyWebhookEvent {
       props.attempts,
       props.errorSummary,
     )
+  }
+
+  static isItemlessIgnoredEvent(event: string): boolean {
+    return ITEMLESS_IGNORED_EVENTS.has(event)
   }
 
   // Quatro categorias fechadas (design.md D28): `FULL_INGESTION` adquire lease e roda Position+

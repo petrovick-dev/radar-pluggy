@@ -50,6 +50,20 @@ describe('PluggyItemCredentialResolver', () => {
     })
   })
 
+  it('resolveCredentialFor devolve união discriminada distinguindo falta de vínculo de falta de credencial', async () => {
+    const comVinculo = buildResolver({ credentialIdByItem: 42, credentialById: credential })
+    await expect(comVinculo.resolver.resolveCredentialFor('item-1')).resolves.toEqual({ credential })
+
+    const semVinculo = buildResolver({ credentialIdByItem: undefined })
+    await expect(semVinculo.resolver.resolveCredentialFor('item-1')).resolves.toEqual({ missing: 'LINK' })
+
+    const semCredencial = buildResolver({ credentialIdByItem: 42, credentialById: undefined })
+    await expect(semCredencial.resolver.resolveCredentialFor('item-1')).resolves.toEqual({
+      missing: 'CREDENTIAL',
+      credentialId: 42,
+    })
+  })
+
   it('findCredentialFor devolve undefined nas duas ausências, sem revelar qual foi', async () => {
     const semVinculo = buildResolver({ credentialIdByItem: undefined })
     await expect(semVinculo.resolver.findCredentialFor('item-1')).resolves.toBeUndefined()

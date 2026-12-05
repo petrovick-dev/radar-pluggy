@@ -38,6 +38,7 @@ export type Config = {
   corsAllowedOrigins?: readonly string[]
   sessionIntrospection?: { url: string; serviceToken: string; timeoutMs: number }
   webhookUrl: string
+  webhookSigningSecrets?: Readonly<Record<string, string>>
   /** Base64 de 32 bytes, já validado. Registrado no container (`register.ts`) e passado por
    * parâmetro a `encryptSecret`/`decryptSecret` no ponto de uso — nunca lido de `process.env` ali. */
   credentialEncryptionKey: string
@@ -90,7 +91,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       cors?: { allowedOrigins?: unknown }
       sessionIntrospection?: { url?: string; serviceToken?: string; timeoutMs?: number }
     }
-    pluggy?: { webhookUrl?: string; credentialEncryptionKey?: string }
+    pluggy?: {
+      webhookUrl?: string
+      credentialEncryptionKey?: string
+      webhookSigningSecrets?: unknown
+    }
   }
   const { main } = source.databases as { main?: Record<string, unknown> }
 
@@ -111,6 +116,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     })
   }
   assertNoPlaceholder(webhookUrl, 'pluggy.webhookUrl', env)
+  const webhookSigningSecrets = readWebhookSigningSecrets(config.pluggy?.webhookSigningSecrets, env)
 
   // Fonte preferida continua sendo a env var própria (segredo rotável sem precisar editar JSON,
   // mesmo precedente do `oplab-radar-api`); `CONFIG.pluggy.credentialEncryptionKey` é o fallback
@@ -129,7 +135,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   return {
     port, jwtSecret, corsAllowedOrigins,
     ...(sessionIntrospection ? { sessionIntrospection } : {}),
-    webhookUrl, credentialEncryptionKey, database: readDatabase(main, env),
+    webhookUrl,
+    webhookSigningSecrets,
+    credentialEncryptionKey,
+    database: readDatabase(main, env),
     ...readOpenSearchLog(env),
   }
 }
@@ -172,6 +181,42 @@ function readSessionIntrospection(value: {
     throw new ApplicationError('PLUGGY_CONNECTOR_CONFIG_INVALID', { reason: 'http.sessionIntrospection is invalid' })
   }
   return { url: value.url, serviceToken: value.serviceToken, timeoutMs }
+}
+
+const WEBHOOK_SIGNING_SECRET_PREFIX = 'whsec_'
+
+function readWebhookSigningSecrets(
+  value: unknown,
+  env: NodeJS.ProcessEnv,
+): Readonly<Record<string, string>> {
+  if (value === undefined) return {}
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new ApplicationError('PLUGGY_CONNECTOR_CONFIG_INVALID', {
+      reason: 'pluggy.webhookSigningSecrets must be an object mapping clientId to whsec_ secrets',
+    })
+  }
+
+  const result: Record<string, string> = {}
+  for (const [clientId, secret] of Object.entries(value as Record<string, unknown>)) {
+    if (clientId.trim().length === 0) {
+      throw new ApplicationError('PLUGGY_CONNECTOR_CONFIG_INVALID', {
+        reason: 'pluggy.webhookSigningSecrets keys must be non-empty clientId strings',
+      })
+    }
+    if (
+      typeof secret !== 'string' ||
+      !secret.startsWith(WEBHOOK_SIGNING_SECRET_PREFIX) ||
+      secret.slice(WEBHOOK_SIGNING_SECRET_PREFIX.length).trim().length === 0
+    ) {
+      throw new ApplicationError('PLUGGY_CONNECTOR_CONFIG_INVALID', {
+        reason: `pluggy.webhookSigningSecrets["${clientId}"] must be a non-empty string starting with "${WEBHOOK_SIGNING_SECRET_PREFIX}"`,
+      })
+    }
+    assertNoPlaceholder(secret, `pluggy.webhookSigningSecrets.${clientId}`, env)
+    result[clientId] = secret
+  }
+
+  return Object.freeze(result)
 }
 
 function readCorsAllowedOrigins(value: unknown): readonly string[] {

@@ -52,6 +52,7 @@ import { PluggyAccountRawRep } from '../../adapters/repositories/pluggy-account-
 import { PluggyAccountTransactionRawRep } from '../../adapters/repositories/pluggy-account-transaction-raw.rep.js'
 import { PluggyInvestmentTransactionRawRep } from '../../adapters/repositories/pluggy-investment-transaction-raw.rep.js'
 import { PluggyLoanRawRep } from '../../adapters/repositories/pluggy-loan-raw.rep.js'
+import { PluggyWebhookDeliveryRawRep } from '../../adapters/repositories/pluggy-webhook-delivery-raw.rep.js'
 import { SyncPluggyPositionInteractor } from '../../interactors/pluggy-position/sync/sync-pluggy-position.interactor.js'
 import { ReadPluggyPositionInteractor } from '../../interactors/pluggy-position/read/read-pluggy-position.interactor.js'
 import { ReadPluggyAccountInteractor } from '../../interactors/pluggy-account/read/read-pluggy-account.interactor.js'
@@ -83,6 +84,9 @@ export type AppContainer = {
   // URL pública HTTPS deste serviço para o webhook (design.md D7). Valor de configuração, não
   // segredo: o segredo é por credencial, cifrado no banco.
   webhookUrl: string
+  // Segredos de assinatura HMAC (`X-Pluggy-Signature`) indexados pelo `clientId` da Application na
+  // Pluggy (`whsec_...`). Vazio enquanto nenhuma Application tiver assinatura habilitada.
+  webhookSigningSecrets: Readonly<Record<string, string>>
   // Chave que cifra/decifra client_secret/webhook_secret em `pluggy-credential.rep.ts` — já
   // validada por `infra/config/config.ts`, nunca lida de `process.env` no ponto de uso.
   credentialEncryptionKey: string
@@ -154,6 +158,7 @@ export type AppContainer = {
   pluggyAccountTransactionRawRep: PluggyAccountTransactionRawRep
   pluggyInvestmentTransactionRawRep: PluggyInvestmentTransactionRawRep
   pluggyLoanRawRep: PluggyLoanRawRep
+  pluggyWebhookDeliveryRawRep: PluggyWebhookDeliveryRawRep
 }
 
 export type AppContainerInstance = AwilixContainer<AppContainer>
@@ -176,6 +181,7 @@ export function setupContainer(config: Config): AppContainerInstance {
     // crashava no primeiro log do boot, `index.ts`).
     logger: asFunction(({ logWriter }: AppContainer) => createLogger(logWriter.write)).scoped(),
     webhookUrl: asValue(config.webhookUrl),
+    webhookSigningSecrets: asValue(config.webhookSigningSecrets ?? {}),
     credentialEncryptionKey: asValue(config.credentialEncryptionKey),
 
     // Gateways de borda da Pluggy: sem estado e sem configuração própria desde a adoção do
@@ -227,6 +233,7 @@ export function setupContainer(config: Config): AppContainerInstance {
     pluggyAccountTransactionRawRep: asClass(PluggyAccountTransactionRawRep).scoped(),
     pluggyInvestmentTransactionRawRep: asClass(PluggyInvestmentTransactionRawRep).scoped(),
     pluggyLoanRawRep: asClass(PluggyLoanRawRep).scoped(),
+    pluggyWebhookDeliveryRawRep: asClass(PluggyWebhookDeliveryRawRep).scoped(),
 
     syncPluggyPositionImpl: asClass(SyncPluggyPositionImpl).scoped(),
     readPluggyPositionImpl: asClass(ReadPluggyPositionImpl).scoped(),

@@ -138,3 +138,12 @@ describe('PluggyWebhookEvent.isMootGivenItemInactive', () => {
     expect(eventOfType('connector/status_updated').isMootGivenItemInactive(new Date('2026-08-01T00:00:00.000Z'))).toBe(false)
   })
 })
+
+describe('PluggyWebhookEvent.isItemlessIgnoredEvent', () => {
+  it('reconhece connector/status_updated como único evento ignorado documentado sem itemId', () => {
+    expect(PluggyWebhookEvent.isItemlessIgnoredEvent('connector/status_updated')).toBe(true)
+    expect(PluggyWebhookEvent.isItemlessIgnoredEvent('item/updated')).toBe(false)
+    expect(PluggyWebhookEvent.isItemlessIgnoredEvent('evento/desconhecido')).toBe(false)
+    expect(PluggyWebhookEvent.isItemlessIgnoredEvent('')).toBe(false)
+  })
+})
