@@ -3,25 +3,19 @@ import type { AppContainerInstance } from '../../infra/bootstrap/register.js'
 import type { ScopedRequest } from '../../infra/http/middleware/request-scope.middleware.js'
 import { WEBHOOK_SECRET_HEADER } from '../gateways/pluggy-webhook.provisioner.js'
 
-interface PluggyWebhookBody {
-  eventId?: unknown
-  itemId?: unknown
-  event?: unknown
-}
+export const PLUGGY_SIGNATURE_HEADER = 'x-pluggy-signature'
 
-// Recusas que são culpa do PAYLOAD, e só elas, respondem 4xx. Qualquer outra coisa é falha nossa e
-// responde 5xx, porque 4xx diz à Pluggy "não tente de novo": um banco oscilando por 30 segundos
-// perderia os eventos daquela janela em silêncio, sem nunca chegar à inbox durável — a recusa
-// acontece ANTES de o evento ser persistido. O default é 5xx de propósito: recusa nova que apareça
-// no caso de uso é retentável até alguém decidir o contrário, o que é o lado seguro de errar.
-const PAYLOAD_ERROR_TYPES = new Set(['PLUGGY_WEBHOOK_EVENT_ID_MISSING', 'PLUGGY_WEBHOOK_EVENT_ITEM_ID_MISSING'])
-
-// Único ponto de entrada não autenticado por JWT do serviço: quem autentica é o segredo de entrada
-// daquela credencial, comparado em tempo constante dentro do caso de uso (design.md W1).
+// Único ponto de entrada não autenticado por sessão do serviço: quem autentica é a combinação do HMAC
+// da Application (`X-Pluggy-Signature`, quando configurado) com o segredo de conector da credencial
+// vinculada (`x-pluggy-connector-secret`), dentro do caso de uso.
 //
-// Responde 2xx só DEPOIS de o evento estar persistido na inbox, e dispara a drenagem em background —
-// a Pluggy exige reconhecimento em menos de 5 segundos, e a carga histórica não cabe nisso (D7).
-// O payload é gatilho, nunca dado: daqui só saem identificadores.
+// Contrato de resposta:
+// - `202` somente quando o evento já está salvo em `radar_pluggy_webhook_events`, disparando a
+//   drenagem em background (a Pluggy exige 2xx em até 10 segundos).
+// - `204` somente para evento sem item autenticado e deliberadamente ignorado (`connector/status_updated`).
+// - `503` com `errorType` uniforme para qualquer recusa ou falha interna: aciona a agenda de 3
+//   tentativas da Pluggy (imediata, ~15 min e ~2 h) sem revelar ao chamador como o serviço está
+//   configurado ou se o item existe; o motivo exato (`reason`) sai apenas na auditoria e no OpenSearch.
 export function createPluggyWebhookHandler(
   container: AppContainerInstance,
   drain: (container: AppContainerInstance) => void,
@@ -29,50 +23,51 @@ export function createPluggyWebhookHandler(
   return async function pluggyWebhook(req: Request & ScopedRequest, res: Response): Promise<void> {
     try {
       if (req.container === undefined) {
-        res.status(500).json({ errorType: 'PLUGGY_CONNECTOR_UNEXPECTED_ERROR' })
+        res.status(503).json({ errorType: 'PLUGGY_WEBHOOK_NOT_ACCEPTED' })
         return
       }
 
-      const body = req.body as PluggyWebhookBody
-      const providedSecret = req.headers[WEBHOOK_SECRET_HEADER]
-
+      const rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0)
       const interactor = req.container.resolve('acceptPluggyWebhookInteractor')
       const { data, error } = await interactor.execute({
-        eventId: toStringOrEmpty(body.eventId),
-        itemId: toStringOrEmpty(body.itemId),
-        event: toStringOrEmpty(body.event),
-        providedSecret: typeof providedSecret === 'string' ? providedSecret : '',
+        rawBody,
+        signatureHeader: readHeaderString(req.headers[PLUGGY_SIGNATURE_HEADER]),
+        providedSecret: readHeaderString(req.headers[WEBHOOK_SECRET_HEADER]),
+        sourceIp: req.ip,
+        forwardedFor: readOptionalHeader(req.headers['x-forwarded-for']),
+        userAgent: readOptionalHeader(req.headers['user-agent']),
       })
 
-      if (error) {
-        // 401 para notificação não confiável; 400 para payload incompleto. Nenhuma das duas diz se o
-        // item existe aqui.
-        if (error.errorType === 'PLUGGY_WEBHOOK_NOT_TRUSTED') {
-          res.status(401).json({ errorType: error.errorType })
-          return
-        }
-        if (PAYLOAD_ERROR_TYPES.has(error.errorType)) {
-          res.status(400).json({ errorType: error.errorType })
-          return
-        }
-        // Falha nossa: 503 para a Pluggy reentregar, e `errorType` fixo — o interno diria a um
-        // chamador não autenticado como este serviço está configurado (ex.: chave de cifra ausente
-        // sobe de `decryptSecret` na leitura da credencial).
-        res.status(503).json({ errorType: 'PLUGGY_WEBHOOK_ACCEPT_FAILED' })
+      if (error || !data) {
+        res.status(503).json({ errorType: 'PLUGGY_WEBHOOK_NOT_ACCEPTED' })
         return
       }
 
-      res.status(202).json({ data })
+      if (data.outcome === 'IGNORED') {
+        res.status(204).end()
+        return
+      }
 
-      // Só depois da resposta. Evento já conhecido não precisa de nova drenagem imediata, mas
+      res.status(202).json({ data: { accepted: true, alreadyKnown: data.alreadyKnown } })
+
+      // Só depois da resposta 202. Evento já conhecido não precisa de nova drenagem imediata, mas
       // drenar de novo é inofensivo e cobre o caso de a passada anterior ter parado no teto.
       drain(container)
     } catch {
-      res.status(500).json({ errorType: 'PLUGGY_WEBHOOK_ACCEPT_FAILED' })
+      res.status(503).json({ errorType: 'PLUGGY_WEBHOOK_NOT_ACCEPTED' })
     }
   }
 }
 
-function toStringOrEmpty(value: unknown): string {
+function readHeaderString(value: string | string[] | undefined): string {
   return typeof value === 'string' ? value : ''
+}
+
+function readOptionalHeader(value: string | string[] | undefined): string | undefined {
+  const normalized = Array.isArray(value) ? value.join(', ') : value
+  if (typeof normalized !== 'string') {
+    return undefined
+  }
+  const trimmed = normalized.trim()
+  return trimmed.length > 0 ? trimmed : undefined
 }

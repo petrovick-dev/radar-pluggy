@@ -29,6 +29,7 @@ describe('loadConfig', () => {
       jwtSecret: 'segredo-de-teste',
       corsAllowedOrigins: [],
       webhookUrl: 'https://pluggy-connector.test/webhooks/pluggy',
+      webhookSigningSecrets: {},
       credentialEncryptionKey: env.PLUGGY_CREDENTIAL_ENCRYPTION_KEY,
       database: {
         host: '127.0.0.1',
@@ -376,5 +377,44 @@ describe('loadConfig', () => {
     })
 
     expect(reasonOf(() => loadConfig(env))).toMatch(/default local\/example value not allowed outside development/)
+  })
+
+  it('aceita pluggy.webhookSigningSecrets opcional por clientId com prefixo whsec_', () => {
+    const env = validEnv()
+    env.CONFIG = JSON.stringify({
+      http: { port: 3003, jwtSecret: 'segredo-real' },
+      pluggy: {
+        webhookUrl: 'https://pluggy.prod/webhooks/pluggy',
+        webhookSigningSecrets: {
+          '5c9b2be3-5b13-4dcc-83e0-c1a4da31a607': `whsec_${'a'.repeat(64)}`,
+        },
+      },
+    })
+
+    expect(loadConfig(env).webhookSigningSecrets).toEqual({
+      '5c9b2be3-5b13-4dcc-83e0-c1a4da31a607': `whsec_${'a'.repeat(64)}`,
+    })
+  })
+
+  it('recusa pluggy.webhookSigningSecrets sem prefixo whsec_ ou com placeholder', () => {
+    const withoutPrefix = validEnv()
+    withoutPrefix.CONFIG = JSON.stringify({
+      http: { port: 3003, jwtSecret: 'segredo-real' },
+      pluggy: {
+        webhookUrl: 'https://pluggy.prod/webhooks/pluggy',
+        webhookSigningSecrets: { 'client-1': 'segredo-sem-prefixo' },
+      },
+    })
+    expect(reasonOf(() => loadConfig(withoutPrefix))).toMatch(/starting with "whsec_"/)
+
+    const withPlaceholder = validEnv()
+    withPlaceholder.CONFIG = JSON.stringify({
+      http: { port: 3003, jwtSecret: 'segredo-real' },
+      pluggy: {
+        webhookUrl: 'https://pluggy.prod/webhooks/pluggy',
+        webhookSigningSecrets: { 'client-1': 'whsec_INFORME_AQUI_SEGREDO' },
+      },
+    })
+    expect(reasonOf(() => loadConfig(withPlaceholder))).toMatch(/contains placeholder/)
   })
 })

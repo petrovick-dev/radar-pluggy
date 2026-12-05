@@ -95,10 +95,10 @@ banimento. Atualização manual só por ação explícita do titular.
 
 ## 8. O payload do webhook é gatilho, nunca dado (W3)
 
-Ao receber um evento (`item/created`, `item/updated`, etc.), a primeira ação é `GET /items/{id}` — nunca
-usar o conteúdo do payload como verdade. A própria Pluggy recomenda isso: "the first thing you do ... is to
-do a `GET /items/{id}`", porque o payload pode estar desatualizado ou ser forjado (a Pluggy não assina o
-corpo do webhook).
+Ao receber um evento (`item/created`, `item/updated`, etc.), a primeira ação do worker é `GET /items/{id}` —
+nunca usar o conteúdo do payload como verdade de negócio. A própria Pluggy recomenda isso ("the first thing
+you do ... is to do a `GET /items/{id}`"), porque a entrega pode chegar fora de ordem ou desatualizada mesmo
+quando autenticada por `X-Pluggy-Signature` e pelo segredo de conector da credencial.
 
 ## 9. Segredo do webhook em comparação de tempo constante (W1)
 
@@ -114,7 +114,8 @@ const ok = header.length === expectedSecret.length &&
 
 ## 10. Idempotência por `eventId`, nunca "já vi isso" por heurística (W2)
 
-Reentrega do mesmo evento (até 9 vezes) é comportamento normal e esperado da Pluggy, não anomalia.
+Reentrega do mesmo evento (até 3 tentativas na agenda padrão da Pluggy: imediata, ~15 min e ~2 h, com janela
+de resposta de 10 s, além de reenvio manual no Dashboard) é comportamento normal e esperado, não anomalia.
 Idempotência garantida por restrição de unicidade no banco sobre `eventId` — não por comparação de
 timestamp, não por deduplicação em memória.
 

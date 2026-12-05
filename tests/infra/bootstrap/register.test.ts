@@ -8,6 +8,8 @@ import { ReadPluggyAccountStatementInteractor } from '../../../src/interactors/p
 import { RegisterPluggyCredentialInteractor } from '../../../src/interactors/pluggy-credential/register/register-pluggy-credential.interactor.js'
 import { CheckPluggyCredentialInteractor } from '../../../src/interactors/pluggy-credential/check/check-pluggy-credential.interactor.js'
 import { CheckHealthInteractor } from '../../../src/interactors/health/check/check-health.interactor.js'
+import { AcceptPluggyWebhookInteractor } from '../../../src/interactors/pluggy-webhook/accept/accept-pluggy-webhook.interactor.js'
+import { PluggyWebhookDeliveryRawRep } from '../../../src/adapters/repositories/pluggy-webhook-delivery-raw.rep.js'
 import { PersonRep } from '../../../src/adapters/repositories/person.rep.js'
 import { testAppConfig } from '../../support/test-app-config.js'
 import { consoleLogWriter } from '../../../src/infra/tools/log/logger.js'
@@ -93,6 +95,13 @@ describe('container do processo', () => {
     const scope = createScope(container, 'test-request-id')
 
     expect(scope.resolve('checkHealthInteractor')).toBeInstanceOf(CheckHealthInteractor)
+  })
+
+  it('resolve o caso de uso de aceitação do webhook e o repositório de auditoria bruta', () => {
+    const scope = createScope(container, 'test-request-id')
+
+    expect(scope.resolve('acceptPluggyWebhookInteractor')).toBeInstanceOf(AcceptPluggyWebhookInteractor)
+    expect(scope.resolve('pluggyWebhookDeliveryRawRep')).toBeInstanceOf(PluggyWebhookDeliveryRawRep)
   })
 
   it('resolve o repositório de pessoa, que o middleware de autenticação tira do escopo', () => {

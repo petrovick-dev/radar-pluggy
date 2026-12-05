@@ -523,15 +523,18 @@ gratuito, uma por CPF) do mesmo agregado familiar — não é uma instância por
 processo do `oplab-radar-api`.
 
 Consequência direta pra quem escreve o handler do webhook: não existe "pessoa fixa" do processo. Ao receber
-um evento, a primeira coisa que o handler faz é **resolver o tenant**:
+um evento, a aceitação segue esta sequência:
 
-1. Extrai `itemId` do payload (ainda não confiável — ver `fronteira-pluggy`, regra 8).
-2. Busca no próprio banco quem é o dono daquele `itemId` (`person_id` + credencial — tabela própria deste
-   serviço, `radar_pluggy_credentials`; ver `configuracao-credenciais-pluggy`).
-3. Só então valida a assinatura do webhook (W1), comparando contra o segredo **daquela pessoa específica** —
-   não um segredo único de processo.
-4. Segue o fluxo normal (`GET /items/{id}`, `GET /investments`, marca d'água) usando a credencial daquela
-   pessoa.
+1. Audita a tentativa bruta em `radar_pluggy_webhook_delivery_raw` (autocommit, antes de validar).
+2. Quando o `clientId` da Application tiver segredo em `pluggy.webhookSigningSecrets`, valida o HMAC
+   (`X-Pluggy-Signature` sobre `<t>.<rawBody>`, tolerância de 5 min, em tempo constante) **antes** de
+   consultar o vínculo do item.
+3. Resolve o dono do `itemId` no próprio banco (`radar_pluggy_credential_items` → `radar_pluggy_credentials`),
+   confere que `clientId` bate com a Application da credencial (exigindo HMAC também se `clientId` veio
+   omitido mas a Application está no mapa) e compara `x-pluggy-connector-secret` contra o segredo
+   **daquela credencial específica** (W1).
+4. Enfileira por `eventId` em `radar_pluggy_webhook_events` e processa (`GET /items/{id}`, `GET /investments`,
+   marca d'água) usando a credencial daquela pessoa.
 
 Não existe agendador/cron neste serviço (nem pasta `infra/poller`) — a sincronização é inteiramente
 reativa ao webhook.

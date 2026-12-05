@@ -2,11 +2,17 @@
   "http": {
     "port": 3003,
     "jwtSecret": "INFORME_AQUI_JWT_SECRET",
-    "cors": { "allowedOrigins": [] }
+    "cors": { "allowedOrigins": [] },
+    "sessionIntrospection": {
+      "url": "http://oplab-radar-api:3001/internal/sessions/introspect",
+      "serviceToken": "INFORME_AQUI",
+      "timeoutMs": 2000
+    }
   },
   "pluggy": {
     "webhookUrl": "https://pluggy-connector.example.com/webhooks/pluggy",
     "itemId": "00000000-0000-0000-0000-000000000000",
-    "credentialEncryptionKey": "INFORME_AQUI_CHAVE_BASE64_32_BYTES"
+    "credentialEncryptionKey": "INFORME_AQUI_CHAVE_BASE64_32_BYTES",
+    "webhookSigningSecrets": {}
   }
 }

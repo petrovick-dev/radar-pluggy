@@ -1,19 +1,77 @@
 import { describe, expect, it } from 'vitest'
-import { AcceptPluggyWebhookInteractor } from '../../../../src/interactors/pluggy-webhook/accept/accept-pluggy-webhook.interactor.js'
-import type { AcceptPluggyWebhookGateway } from '../../../../src/interactors/pluggy-webhook/accept/accept-pluggy-webhook.types.js'
 import type { AppContainer } from '../../../../src/infra/bootstrap/register.js'
+import { AcceptPluggyWebhookInteractor } from '../../../../src/interactors/pluggy-webhook/accept/accept-pluggy-webhook.interactor.js'
+import type {
+  AcceptPluggyWebhookGateway,
+  AcceptPluggyWebhookInput,
+  RecordDeliveryArrivalParams,
+  WebhookDeliveryReason,
+  WebhookHmacStatus,
+} from '../../../../src/interactors/pluggy-webhook/accept/accept-pluggy-webhook.types.js'
 
 const ITEM_ID = '00000000-0000-0000-0000-000000000001'
+const CLIENT_ID = '5c9b2be3-5b13-4dcc-83e0-c1a4da31a607'
+
+function buildInput(
+  payload: unknown = {
+    eventId: 'evt-1',
+    itemId: ITEM_ID,
+    event: 'item/updated',
+    clientId: CLIENT_ID,
+    triggeredBy: 'SYNC',
+  },
+  overrides: Partial<AcceptPluggyWebhookInput> = {},
+): AcceptPluggyWebhookInput {
+  const rawBody = typeof payload === 'string' ? Buffer.from(payload, 'utf8') : Buffer.from(JSON.stringify(payload), 'utf8')
+  return {
+    rawBody,
+    signatureHeader: 't=1700000000,v1=abcd',
+    providedSecret: 'segredo-conector',
+    sourceIp: '52.67.145.81',
+    forwardedFor: '52.67.145.81',
+    userAgent: 'Pluggy/1.0',
+    ...overrides,
+  }
+}
 
 function buildGateway(overrides: Partial<AcceptPluggyWebhookGateway> = {}) {
-  const enqueued: { eventId: string; itemId: string; event: string }[] = []
+  const arrivals: RecordDeliveryArrivalParams[] = []
+  const outcomes: Array<{
+    deliveryId: number
+    hmac: WebhookHmacStatus
+    reason: WebhookDeliveryReason
+    httpStatus: number
+  }> = []
+  const enqueued: Array<{ eventId: string; itemId: string; event: string }> = []
+  const infoLogs: Array<{ message: string; extra: unknown }> = []
+  const warnLogs: Array<{ message: string; extra: unknown }> = []
+  const errorLogs: Array<{ message: string; extra: unknown }> = []
+  let itemAuthCalls = 0
 
   const gateway: AcceptPluggyWebhookGateway = {
     addContext: () => {},
-    logInfo: () => {},
-    logWarn: () => {},
-    logError: () => {},
-    isTrustedNotification: async () => true,
+    logInfo: (message, extra) => {
+      infoLogs.push({ message, extra })
+    },
+    logWarn: (message, extra) => {
+      warnLogs.push({ message, extra })
+    },
+    logError: (message, extra) => {
+      errorLogs.push({ message, extra })
+    },
+    recordDeliveryArrival: async (input) => {
+      arrivals.push(input)
+      return 91
+    },
+    recordDeliveryOutcome: async (deliveryId, outcome) => {
+      outcomes.push({ deliveryId, ...outcome })
+    },
+    verifyApplicationSignature: () => ({ ok: true, hmac: 'VALID' }),
+    authenticateItemNotification: async ({ hmac }) => {
+      itemAuthCalls++
+      return { ok: true, hmac }
+    },
+    authenticateItemlessNotification: async ({ hmac }) => ({ ok: true, hmac }),
     enqueueEvent: async (input) => {
       enqueued.push(input)
       return { alreadyKnown: false }
@@ -21,75 +79,166 @@ function buildGateway(overrides: Partial<AcceptPluggyWebhookGateway> = {}) {
     ...overrides,
   }
 
-  return { gateway, enqueued }
+  return {
+    gateway,
+    arrivals,
+    outcomes,
+    enqueued,
+    infoLogs,
+    warnLogs,
+    errorLogs,
+    getItemAuthCalls: () => itemAuthCalls,
+  }
 }
 
 const buildInteractor = (gateway: AcceptPluggyWebhookGateway) =>
   new AcceptPluggyWebhookInteractor({ acceptPluggyWebhookImpl: gateway } as unknown as AppContainer)
 
-const validInput = { eventId: 'evt-1', itemId: ITEM_ID, event: 'item/updated', providedSecret: 'segredo' }
-
 describe('AcceptPluggyWebhookInteractor', () => {
-  it('aceita a notificação confiável e enfileira o evento', async () => {
-    const { gateway, enqueued } = buildGateway()
+  it('audita antes da validação, enfileira entrega válida e registra ACCEPTED em info com status 202', async () => {
+    const { gateway, arrivals, outcomes, enqueued, infoLogs, errorLogs } = buildGateway()
 
-    const result = await buildInteractor(gateway).execute(validInput)
+    const result = await buildInteractor(gateway).execute(buildInput())
 
-    expect(result.data).toEqual({ accepted: true, alreadyKnown: false })
+    expect(arrivals).toHaveLength(1)
+    expect(result.data).toEqual({ outcome: 'ENQUEUED', alreadyKnown: false })
     expect(enqueued).toEqual([{ eventId: 'evt-1', itemId: ITEM_ID, event: 'item/updated' }])
+    expect(outcomes).toEqual([{ deliveryId: 91, hmac: 'VALID', reason: 'ACCEPTED', httpStatus: 202 }])
+    expect(infoLogs).toHaveLength(1)
+    expect(infoLogs[0]?.extra).toMatchObject({
+      reason: 'ACCEPTED',
+      hmac: 'VALID',
+      httpStatus: 202,
+      alreadyKnown: false,
+      deliveryId: 91,
+    })
+    expect(errorLogs).toEqual([])
   })
 
-  it('reentrega do mesmo evento também é aceita, marcada como já conhecida', async () => {
-    const { gateway } = buildGateway({ enqueueEvent: async () => ({ alreadyKnown: true }) })
+  it('marca reentrega do mesmo eventId como ALREADY_KNOWN em info com status 202', async () => {
+    const { gateway, outcomes, infoLogs } = buildGateway({
+      enqueueEvent: async () => ({ alreadyKnown: true }),
+    })
 
-    const result = await buildInteractor(gateway).execute(validInput)
+    const result = await buildInteractor(gateway).execute(buildInput())
 
-    expect(result.data).toEqual({ accepted: true, alreadyKnown: true })
+    expect(result.data).toEqual({ outcome: 'ENQUEUED', alreadyKnown: true })
+    expect(outcomes).toEqual([{ deliveryId: 91, hmac: 'VALID', reason: 'ALREADY_KNOWN', httpStatus: 202 }])
+    expect(infoLogs[0]?.extra).toMatchObject({ reason: 'ALREADY_KNOWN', alreadyKnown: true })
   })
 
-  it('assinatura inválida recusa sem enfileirar', async () => {
-    const { gateway, enqueued } = buildGateway({ isTrustedNotification: async () => false })
+  it('audita corpo com JSON malformado antes da validação e recusa com PAYLOAD_MALFORMED em error (503)', async () => {
+    const { gateway, arrivals, outcomes, enqueued, warnLogs, errorLogs } = buildGateway()
 
-    const result = await buildInteractor(gateway).execute(validInput)
+    const result = await buildInteractor(gateway).execute(buildInput('{nao-eh-json'))
 
-    expect(result.error?.errorType).toBe('PLUGGY_WEBHOOK_NOT_TRUSTED')
+    expect(arrivals).toHaveLength(1)
+    expect(result.error?.errorType).toBe('PLUGGY_WEBHOOK_NOT_ACCEPTED')
+    expect(outcomes).toEqual([{ deliveryId: 91, hmac: 'NOT_CHECKED', reason: 'PAYLOAD_MALFORMED', httpStatus: 503 }])
     expect(enqueued).toEqual([])
+    expect(warnLogs).toEqual([])
+    expect(errorLogs).toHaveLength(1)
+    expect(errorLogs[0]?.extra).toMatchObject({
+      reason: 'PAYLOAD_MALFORMED',
+      hmac: 'NOT_CHECKED',
+      httpStatus: 503,
+      deliveryId: 91,
+    })
   })
 
-  it('item desconhecido recusa com a MESMA mensagem de assinatura inválida, sem revelar se o item existe', async () => {
-    const { gateway } = buildGateway({ isTrustedNotification: async () => false })
+  it('recusa assinatura HMAC inválida ANTES de consultar vínculo do item e loga SIGNATURE_INVALID em error', async () => {
+    const { gateway, outcomes, enqueued, errorLogs, getItemAuthCalls } = buildGateway({
+      verifyApplicationSignature: () => ({ ok: false, hmac: 'INVALID', reason: 'SIGNATURE_INVALID' }),
+    })
 
-    const desconhecido = await buildInteractor(gateway).execute({ ...validInput, itemId: 'item-que-nao-existe' })
-    const assinaturaErrada = await buildInteractor(gateway).execute({ ...validInput, providedSecret: 'errado' })
+    const result = await buildInteractor(gateway).execute(buildInput())
 
-    expect(desconhecido.error?.errorType).toBe(assinaturaErrada.error?.errorType)
+    expect(result.error?.errorType).toBe('PLUGGY_WEBHOOK_NOT_ACCEPTED')
+    expect(getItemAuthCalls()).toBe(0)
+    expect(enqueued).toEqual([])
+    expect(outcomes).toEqual([{ deliveryId: 91, hmac: 'INVALID', reason: 'SIGNATURE_INVALID', httpStatus: 503 }])
+    expect(errorLogs[0]?.extra).toMatchObject({ reason: 'SIGNATURE_INVALID', hmac: 'INVALID', httpStatus: 503 })
   })
 
-  it('eventId ausente recusa nomeando o campo, sem consultar confiança', async () => {
-    let consultou = false
-    const { gateway, enqueued } = buildGateway({
-      isTrustedNotification: async () => {
-        consultou = true
-        return true
+  it('evento connector/status_updated autenticado encerra com IGNORED (204) em info sem enfileirar', async () => {
+    const { gateway, outcomes, enqueued, infoLogs, errorLogs } = buildGateway()
+
+    const result = await buildInteractor(gateway).execute(
+      buildInput({ eventId: 'evt-conn-1', event: 'connector/status_updated', clientId: CLIENT_ID }),
+    )
+
+    expect(result.data).toEqual({ outcome: 'IGNORED' })
+    expect(enqueued).toEqual([])
+    expect(outcomes).toEqual([{ deliveryId: 91, hmac: 'VALID', reason: 'EVENT_IGNORED', httpStatus: 204 }])
+    expect(infoLogs[0]?.extra).toMatchObject({ reason: 'EVENT_IGNORED', httpStatus: 204, deliveryId: 91 })
+    expect(errorLogs).toEqual([])
+  })
+
+  it('evento de item sem itemId recusa com PAYLOAD_INCOMPLETE em error (503)', async () => {
+    const { gateway, outcomes, enqueued, errorLogs } = buildGateway()
+
+    const result = await buildInteractor(gateway).execute(
+      buildInput({ eventId: 'evt-1', event: 'item/updated', clientId: CLIENT_ID }),
+    )
+
+    expect(result.error?.errorType).toBe('PLUGGY_WEBHOOK_NOT_ACCEPTED')
+    expect(enqueued).toEqual([])
+    expect(outcomes).toEqual([{ deliveryId: 91, hmac: 'VALID', reason: 'PAYLOAD_INCOMPLETE', httpStatus: 503 }])
+    expect(errorLogs[0]?.extra).toMatchObject({ reason: 'PAYLOAD_INCOMPLETE', httpStatus: 503 })
+  })
+
+  it('propaga cada motivo de recusa de vínculo/credencial como error (503) sem usar warn', async () => {
+    const reasons: WebhookDeliveryReason[] = [
+      'ITEM_NOT_LINKED',
+      'CREDENTIAL_NOT_FOUND',
+      'CLIENT_ID_MISMATCH',
+      'WEBHOOK_NOT_PROVISIONED',
+      'CONNECTOR_SECRET_MISSING',
+      'CONNECTOR_SECRET_MISMATCH',
+    ]
+
+    for (const reason of reasons) {
+      const { gateway, outcomes, warnLogs, errorLogs, enqueued } = buildGateway({
+        authenticateItemNotification: async () => ({ ok: false, hmac: 'NOT_REQUIRED', reason }),
+        verifyApplicationSignature: () => ({ ok: true, hmac: 'NOT_REQUIRED' }),
+      })
+
+      const result = await buildInteractor(gateway).execute(buildInput())
+
+      expect(result.error?.errorType).toBe('PLUGGY_WEBHOOK_NOT_ACCEPTED')
+      expect(enqueued).toEqual([])
+      expect(warnLogs).toEqual([])
+      expect(outcomes).toEqual([{ deliveryId: 91, hmac: 'NOT_REQUIRED', reason, httpStatus: 503 }])
+      expect(errorLogs[0]?.extra).toMatchObject({ reason, hmac: 'NOT_REQUIRED', httpStatus: 503 })
+    }
+  })
+
+  it('se o insert inicial da auditoria falhar, devolve erro retentável sem enfileirar', async () => {
+    const { gateway, outcomes, enqueued, errorLogs } = buildGateway({
+      recordDeliveryArrival: async () => {
+        throw new Error('banco indisponivel')
       },
     })
 
-    const result = await buildInteractor(gateway).execute({ ...validInput, eventId: '' })
+    const result = await buildInteractor(gateway).execute(buildInput())
 
-    expect(result.error?.errorType).toBe('PLUGGY_WEBHOOK_EVENT_ID_MISSING')
-    expect(consultou).toBe(false)
+    expect(result.error?.errorType).toBe('PLUGGY_WEBHOOK_ACCEPT_FAILED')
     expect(enqueued).toEqual([])
+    expect(outcomes).toEqual([])
+    expect(errorLogs[0]?.extra).toMatchObject({ reason: 'INTERNAL_FAILURE', httpStatus: 503 })
   })
 
-  it('erro inesperado vira erro nomeado do caso de uso', async () => {
-    const { gateway } = buildGateway({
+  it('se a fila falhar depois da auditoria inicial, grava INTERNAL_FAILURE (503) na linha auditada', async () => {
+    const { gateway, outcomes, errorLogs } = buildGateway({
       enqueueEvent: async () => {
         throw new Error('deadlock')
       },
     })
 
-    const result = await buildInteractor(gateway).execute(validInput)
+    const result = await buildInteractor(gateway).execute(buildInput())
 
     expect(result.error?.errorType).toBe('PLUGGY_WEBHOOK_ACCEPT_FAILED')
+    expect(outcomes).toEqual([{ deliveryId: 91, hmac: 'VALID', reason: 'INTERNAL_FAILURE', httpStatus: 503 }])
+    expect(errorLogs[0]?.extra).toMatchObject({ reason: 'INTERNAL_FAILURE', deliveryId: 91 })
   })
 })

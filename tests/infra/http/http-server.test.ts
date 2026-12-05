@@ -9,6 +9,11 @@ import type {
   CredentialStatusItem,
 } from '../../../src/interactors/pluggy-credential/check/check-pluggy-credential.types.js'
 import type { CheckHealthOutput } from '../../../src/interactors/health/check/check-health.types.js'
+import type {
+  AcceptPluggyWebhookInput,
+  AcceptPluggyWebhookOutput,
+} from '../../../src/interactors/pluggy-webhook/accept/accept-pluggy-webhook.types.js'
+import { createLogger } from '../../../src/infra/tools/log/logger.js'
 import { ApplicationError } from '../../../src/shared/application-error.js'
 
 const SECRET = 'a-secret-with-at-least-32-characters!!'
@@ -46,15 +51,26 @@ describe('createHttpServer', () => {
     register?: () => Promise<RegisterPluggyCredentialOutput>
     checkHealth?: () => Promise<CheckHealthOutput>
     checkCredential?: () => Promise<CheckPluggyCredentialOutput>
+    acceptWebhook?: (input: AcceptPluggyWebhookInput) => Promise<AcceptPluggyWebhookOutput>
+    logLines?: string[]
   }): AppContainerInstance {
+    const scopedValues: Record<string, unknown> = {}
+    const logger = options.logLines
+      ? createLogger((_level, line) => {
+          options.logLines?.push(line)
+        })
+      : { addContext: () => {}, info: () => {}, warn: () => {}, error: () => {} }
     const registrations: Record<string, unknown> = {
-      logger: { addContext: () => {}, info: () => {}, warn: () => {}, error: () => {} },
+      logger,
       personRep: { findIdByUsername: async () => ('personId' in options ? options.personId : 1) },
       registerPluggyCredentialInteractor: {
         execute: options.register ?? (async () => ({ data: { credentialId: 9 } })),
       },
       checkHealthInteractor: { execute: options.checkHealth ?? (async () => ({ data: { running: true } })) },
       checkPluggyCredentialInteractor: { execute: options.checkCredential ?? (async () => ({ data: { items: [] } })) },
+      acceptPluggyWebhookInteractor: {
+        execute: options.acceptWebhook ?? (async () => ({ data: { outcome: 'ENQUEUED', alreadyKnown: false } })),
+      },
       // Pré-carga do cadastro (tasks.md 7.5): dispara `runPluggyItemIngestion` em background depois
       // do 201 — nenhum destes precisa fazer nada de verdade aqui, só não lançar.
       pluggyItemIngestionLeaseRep: {
@@ -68,8 +84,12 @@ describe('createHttpServer', () => {
       },
     }
     const scope = {
-      register: () => {},
-      resolve: (key: string) => registrations[key],
+      register: (values: Record<string, { resolve?: () => unknown }>) => {
+        for (const [key, resolver] of Object.entries(values)) {
+          scopedValues[key] = typeof resolver?.resolve === 'function' ? resolver.resolve() : resolver
+        }
+      },
+      resolve: (key: string) => (key in scopedValues ? scopedValues[key] : registrations[key]),
     }
     // Awilix de verdade resolve `.scoped()` direto da raiz sem lançar (a raiz é o escopo mais
     // externo) — `drainInBackground`/`syncPluggyPositionInBackground`/o disparo de pré-carga usam
@@ -246,5 +266,57 @@ describe('createHttpServer', () => {
 
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({ hasCredential: true, items })
+  })
+
+  it('POST /webhooks/pluggy resolve IP externo via trust proxy = 1, ignora x-request-id externo e entrega Buffer bruto mesmo com JSON malformado', async () => {
+    let captured: AcceptPluggyWebhookInput | undefined
+    const logLines: string[] = []
+    const container = fakeContainer({
+      logLines,
+      acceptWebhook: async (input) => {
+        captured = input
+        return { error: new ApplicationError('PLUGGY_WEBHOOK_NOT_ACCEPTED', { reason: 'PAYLOAD_MALFORMED' }) }
+      },
+    })
+    const port = await listen(container)
+    const callerRequestId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+
+    const response = await fetch(`http://127.0.0.1:${port}/webhooks/pluggy`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-forwarded-for': '198.51.100.9, 52.67.145.81',
+        'x-request-id': callerRequestId,
+      },
+      body: '{json-quebrado',
+    })
+
+    expect(response.status).toBe(503)
+    expect(await response.json()).toEqual({ errorType: 'PLUGGY_WEBHOOK_NOT_ACCEPTED' })
+    expect(Buffer.isBuffer(captured?.rawBody)).toBe(true)
+    expect(captured?.rawBody.toString('utf8')).toBe('{json-quebrado')
+    expect(captured?.sourceIp).toBe('52.67.145.81')
+
+    const parsedLogs = logLines.map((line) => JSON.parse(line) as { message?: string; uuid?: string })
+    expect(parsedLogs.map((entry) => entry.message)).toEqual(['HTTP request started', 'HTTP request finished'])
+    expect(parsedLogs[0]?.uuid).toBeDefined()
+    expect(parsedLogs[0]?.uuid).toBe(parsedLogs[1]?.uuid)
+    expect(parsedLogs[0]?.uuid).not.toBe(callerRequestId)
+  })
+
+  it('POST /webhooks/pluggy acima de 16 KB responde 413 controlado e registra HTTP request started/finished', async () => {
+    const logLines: string[] = []
+    const port = await listen(fakeContainer({ logLines }))
+
+    const response = await fetch(`http://127.0.0.1:${port}/webhooks/pluggy`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: 'x'.repeat(17 * 1024),
+    })
+
+    expect(response.status).toBe(413)
+    expect(await response.json()).toEqual({ errorType: 'PLUGGY_WEBHOOK_PAYLOAD_TOO_LARGE' })
+    const messages = logLines.map((line) => (JSON.parse(line) as { message?: string }).message)
+    expect(messages).toEqual(['HTTP request started', 'HTTP request finished'])
   })
 })
