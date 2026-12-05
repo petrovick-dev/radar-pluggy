@@ -529,10 +529,10 @@ um evento, a aceitação segue esta sequência:
 2. Quando o `clientId` da Application tiver segredo em `pluggy.webhookSigningSecrets`, valida o HMAC
    (`X-Pluggy-Signature` sobre `<t>.<rawBody>`, tolerância de 5 min, em tempo constante) **antes** de
    consultar o vínculo do item.
-3. Resolve o dono do `itemId` no próprio banco (`radar_pluggy_credential_items` → `radar_pluggy_credentials`),
-   confere que `clientId` bate com a Application da credencial (exigindo HMAC também se `clientId` veio
-   omitido mas a Application está no mapa) e compara `x-pluggy-connector-secret` contra o segredo
-   **daquela credencial específica** (W1).
+3. Resolve a Application dona do `itemId` no próprio banco (`radar_pluggy_credential_items` →
+   `radar_pluggy_credentials.client_id`, sem consultar segredo personalizado nem colunas de
+   provisionamento) e confere que `clientId` bate com a credencial vinculada (exigindo HMAC também se
+   `clientId` veio omitido mas a Application está no mapa).
 4. Enfileira por `eventId` em `radar_pluggy_webhook_events` e processa (`GET /items/{id}`, `GET /investments`,
    marca d'água) usando a credencial daquela pessoa.
 

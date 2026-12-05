@@ -7,8 +7,7 @@ import type { PluggyCredentialRep } from '../repositories/pluggy-credential.rep.
 import type { PluggyCallRecorder } from './pluggy-call-recorder.js'
 import { instrumentPluggyClient } from './pluggy-call-instrumentation.js'
 
-// Nome do header que carrega o segredo de entrada. Fixo no serviço: é o que este serviço configura na
-// Pluggy e o que ele lê na notificação — os dois lados vêm daqui.
+// Nome do header que o provisionamento configura na Pluggy.
 export const WEBHOOK_SECRET_HEADER = 'x-pluggy-connector-secret'
 
 const SECRET_BYTES = 32

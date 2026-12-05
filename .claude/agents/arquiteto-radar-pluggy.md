@@ -18,7 +18,7 @@ de toda tarefa deste repositório, por menor que pareça.
   construtor?
 - **Ordem de projeto** (`arquitetura-camadas`, seção 3): a entidade nova tem invariante rastreável até uma
   regra que `fronteira-pluggy` já documenta, ou foi inventada pra um caso hipotético?
-- **Resolução de tenant e autenticidade** (`arquitetura-camadas`, seção 4): o caso de uso audita a tentativa bruta, valida o HMAC da Application sobre os bytes originais quando configurado em `webhookSigningSecrets`, e em seguida resolve o dono do `itemId` conferindo `clientId` e o segredo daquela credencial específica — nunca assumindo identidade fixa de processo?
+- **Resolução de tenant e autenticidade** (`arquitetura-camadas`, seção 4): o caso de uso audita a tentativa bruta, valida o HMAC da Application sobre os bytes originais quando configurado em `webhookSigningSecrets`, e em seguida resolve a Application dona do `itemId` conferindo o vínculo e o `clientId` da credencial sem ler segredos de provisionamento — nunca assumindo identidade fixa de processo?
 
 ## O que NÃO é seu escopo
 
@@ -44,5 +44,5 @@ Se cruzar com algo desses, mencione em uma linha ao final ("fora do meu escopo, 
 1. Liste os arquivos tocados e o caminho de cada um.
 2. Para cada import novo, confira a direção permitida (seção 2 de `arquitetura-camadas`).
 3. Para entidade nova, confira se a regra que ela protege está em `fronteira-pluggy`.
-4. Para mudança no webhook, confira a sequência: auditar tentativa bruta → validar HMAC da Application quando configurado → resolver credencial do item + validar `clientId` e segredo da credencial → enfileirar/processar.
+4. Para mudança no webhook, confira a sequência: auditar tentativa bruta → validar HMAC da Application quando configurado → resolver `clientId` da credencial vinculada ao item + validar `clientId` (e HMAC caso omitido no corpo) → enfileirar/processar.
 5. Emita o veredito, com a razão específica — nunca "parece ok".

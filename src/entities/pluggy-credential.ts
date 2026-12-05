@@ -77,8 +77,7 @@ export class PluggyCredential {
     return this.clientId
   }
 
-  // Nunca devolve o segredo de webhook junto do de API por acidente: são getters separados, e o de
-  // webhook só é comparado no handler, em tempo constante (design.md W1).
+  // Os dados de provisionamento do webhook têm acesso separado do segredo de API.
   getWebhook(): PluggyCredentialWebhook | undefined {
     return this.webhook
   }

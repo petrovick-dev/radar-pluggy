@@ -1,13 +1,10 @@
 import type { Request, Response } from 'express'
 import type { AppContainerInstance } from '../../infra/bootstrap/register.js'
 import type { ScopedRequest } from '../../infra/http/middleware/request-scope.middleware.js'
-import { WEBHOOK_SECRET_HEADER } from '../gateways/pluggy-webhook.provisioner.js'
 
 export const PLUGGY_SIGNATURE_HEADER = 'x-pluggy-signature'
 
-// Único ponto de entrada não autenticado por sessão do serviço: quem autentica é a combinação do HMAC
-// da Application (`X-Pluggy-Signature`, quando configurado) com o segredo de conector da credencial
-// vinculada (`x-pluggy-connector-secret`), dentro do caso de uso.
+// O caso de uso verifica a assinatura da Application (`X-Pluggy-Signature`) quando configurada.
 //
 // Contrato de resposta:
 // - `202` somente quando o evento já está salvo em `radar_pluggy_webhook_events`, disparando a
@@ -32,7 +29,6 @@ export function createPluggyWebhookHandler(
       const { data, error } = await interactor.execute({
         rawBody,
         signatureHeader: readHeaderString(req.headers[PLUGGY_SIGNATURE_HEADER]),
-        providedSecret: readHeaderString(req.headers[WEBHOOK_SECRET_HEADER]),
         sourceIp: req.ip,
         forwardedFor: readOptionalHeader(req.headers['x-forwarded-for']),
         userAgent: readOptionalHeader(req.headers['user-agent']),

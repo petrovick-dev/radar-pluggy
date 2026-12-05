@@ -98,18 +98,18 @@ banimento. Atualização manual só por ação explícita do titular.
 Ao receber um evento (`item/created`, `item/updated`, etc.), a primeira ação do worker é `GET /items/{id}` —
 nunca usar o conteúdo do payload como verdade de negócio. A própria Pluggy recomenda isso ("the first thing
 you do ... is to do a `GET /items/{id}`"), porque a entrega pode chegar fora de ordem ou desatualizada mesmo
-quando autenticada por `X-Pluggy-Signature` e pelo segredo de conector da credencial.
+quando autenticada por `X-Pluggy-Signature` e vinculada a uma credencial cadastrada.
 
-## 9. Segredo do webhook em comparação de tempo constante (W1)
+## 9. Assinatura do webhook em comparação de tempo constante (W1)
 
 ```ts
-// NUNCA — vaza o segredo por timing
-if (header === expectedSecret) { ... }
+// NUNCA — vaza o digest por timing
+if (providedHex === expectedHex) { ... }
 
 // SEMPRE
 import { timingSafeEqual } from 'node:crypto'
-const ok = header.length === expectedSecret.length &&
-  timingSafeEqual(Buffer.from(header), Buffer.from(expectedSecret))
+const ok = providedHex.length === expectedHex.length &&
+  timingSafeEqual(Buffer.from(providedHex), Buffer.from(expectedHex))
 ```
 
 ## 10. Idempotência por `eventId`, nunca "já vi isso" por heurística (W2)

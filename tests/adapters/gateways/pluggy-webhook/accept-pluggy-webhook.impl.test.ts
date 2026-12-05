@@ -1,6 +1,6 @@
 import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
-import { Sequelize, type QueryInterface } from 'sequelize'
+import { Sequelize, type Model, type QueryInterface } from 'sequelize'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { PluggyItemCredentialResolver } from '../../../../src/adapters/gateways/pluggy-item-credential.resolver.js'
 import AcceptPluggyWebhookImpl from '../../../../src/adapters/gateways/pluggy-webhook/accept-pluggy-webhook.impl.js'
@@ -10,11 +10,14 @@ import { PluggyWebhookDeliveryRawRep } from '../../../../src/adapters/repositori
 import { PluggyWebhookEventRep } from '../../../../src/adapters/repositories/pluggy-webhook-event.rep.js'
 import { PluggyCredential } from '../../../../src/entities/pluggy-credential.js'
 import type { AppContainer } from '../../../../src/infra/bootstrap/register.js'
-import { createDatabaseConnection } from '../../../../src/infra/db/database.js'
 import { definePluggyCredentialItemModel } from '../../../../src/infra/db/models/pluggy-credential-item-model.js'
 import { definePluggyCredentialModel } from '../../../../src/infra/db/models/pluggy-credential-model.js'
 import { definePluggyWebhookDeliveryRawModel } from '../../../../src/infra/db/models/pluggy-webhook-delivery-raw-model.js'
-import { definePluggyWebhookEventModel } from '../../../../src/infra/db/models/pluggy-webhook-event-model.js'
+import {
+  definePluggyWebhookEventModel,
+  type PluggyWebhookEventRow,
+} from '../../../../src/infra/db/models/pluggy-webhook-event-model.js'
+import { AcceptPluggyWebhookInteractor } from '../../../../src/interactors/pluggy-webhook/accept/accept-pluggy-webhook.interactor.js'
 import { testDatabaseConfig } from '../../../support/test-database-config.js'
 
 const require = createRequire(import.meta.url)
@@ -30,14 +33,14 @@ function signPayload(secret: string, rawBody: Buffer, timestampSeconds = Math.fl
 describe('AcceptPluggyWebhookImpl — criptografia HMAC, anti-bypass e resiliência (sem banco)', () => {
   function buildMemoryImpl(options: {
     signingSecrets?: Readonly<Record<string, string>>
-    credentialByItem?: PluggyCredential | { missing: 'LINK' } | { missing: 'CREDENTIAL'; credentialId: number }
+    credentialByItem?: PluggyCredential | { missing: 'LINK' | 'CREDENTIAL' }
     credentialByClient?: PluggyCredential | undefined
     recordOutcome?: () => Promise<void>
   }) {
     const errorLogs: Array<{ message: string; extra: unknown }> = []
     const resolution =
       options.credentialByItem instanceof PluggyCredential
-        ? { credential: options.credentialByItem }
+        ? { clientId: options.credentialByItem.getClientId() }
         : (options.credentialByItem ?? { missing: 'LINK' as const })
 
     const container = {
@@ -59,10 +62,10 @@ describe('AcceptPluggyWebhookImpl — criptografia HMAC, anti-bypass e resiliên
         recordOutcome: options.recordOutcome ?? (async () => {}),
       },
       pluggyItemCredentialResolver: {
-        resolveCredentialFor: async () => resolution,
+        resolveClientIdFor: async () => resolution,
       },
       pluggyCredentialRep: {
-        findByClientId: async () => options.credentialByClient,
+        hasClientId: async () => options.credentialByClient !== undefined,
       },
       pluggyWebhookEventRep: {
         enqueue: async () => ({ alreadyKnown: false }),
@@ -129,12 +132,6 @@ describe('AcceptPluggyWebhookImpl — criptografia HMAC, anti-bypass e resiliên
       personId: 1,
       clientId: clientIdA,
       clientSecret: 'secret-api',
-      webhook: {
-        secret: 'segredo-conector-a',
-        webhookId: 'wh-1',
-        url: 'https://radar-pluggy.petrovick.dev/webhooks/pluggy',
-        event: 'all',
-      },
     })
     const { impl } = buildMemoryImpl({
       signingSecrets: { [clientIdA]: signingSecretA },
@@ -147,7 +144,6 @@ describe('AcceptPluggyWebhookImpl — criptografia HMAC, anti-bypass e resiliên
       impl.authenticateItemNotification({
         itemId: 'item-a',
         clientId: '',
-        providedSecret: 'segredo-conector-a',
         rawBody,
         signatureHeader: '',
         hmac: 'NOT_REQUIRED',
@@ -159,7 +155,6 @@ describe('AcceptPluggyWebhookImpl — criptografia HMAC, anti-bypass e resiliên
       impl.authenticateItemNotification({
         itemId: 'item-a',
         clientId: '',
-        providedSecret: 'segredo-conector-a',
         rawBody,
         signatureHeader: signPayload(signingSecretA, rawBody),
         hmac: 'NOT_REQUIRED',
@@ -171,22 +166,32 @@ describe('AcceptPluggyWebhookImpl — criptografia HMAC, anti-bypass e resiliên
       impl.authenticateItemNotification({
         itemId: 'item-a',
         clientId: randomUUID(),
-        providedSecret: 'segredo-conector-a',
         rawBody,
         signatureHeader: '',
         hmac: 'NOT_REQUIRED',
       }),
     ).resolves.toEqual({ ok: false, hmac: 'NOT_REQUIRED', reason: 'CLIENT_ID_MISMATCH' })
+
+    // Vínculo aponta para credencial ausente no banco: distingue CREDENTIAL_NOT_FOUND de ITEM_NOT_LINKED.
+    const { impl: missingCredentialImpl } = buildMemoryImpl({ credentialByItem: { missing: 'CREDENTIAL' } })
+    await expect(
+      missingCredentialImpl.authenticateItemNotification({
+        itemId: 'item-a',
+        clientId: clientIdA,
+        rawBody,
+        signatureHeader: '',
+        hmac: 'NOT_REQUIRED',
+      }),
+    ).resolves.toEqual({ ok: false, hmac: 'NOT_REQUIRED', reason: 'CREDENTIAL_NOT_FOUND' })
   })
 
-  it('autentica evento sem item (connector/status_updated) por HMAC válido ou por credencial + segredo de conector', async () => {
+  it('autentica evento sem item (connector/status_updated) por HMAC válido ou por credencial cadastrada, e recusa sem clientId', async () => {
     const clientId = randomUUID()
     const { impl: withHmacOnly } = buildMemoryImpl({ credentialByClient: undefined })
 
     await expect(
       withHmacOnly.authenticateItemlessNotification({
         clientId,
-        providedSecret: '',
         hmac: 'VALID',
       }),
     ).resolves.toEqual({ ok: true, hmac: 'VALID' })
@@ -194,10 +199,18 @@ describe('AcceptPluggyWebhookImpl — criptografia HMAC, anti-bypass e resiliên
     await expect(
       withHmacOnly.authenticateItemlessNotification({
         clientId,
-        providedSecret: '',
         hmac: 'NOT_REQUIRED',
       }),
     ).resolves.toEqual({ ok: false, hmac: 'NOT_REQUIRED', reason: 'CREDENTIAL_NOT_FOUND' })
+
+    const credential = PluggyCredential.reconstitute({ id: 10, personId: 1, clientId, clientSecret: 'secret-api' })
+    const { impl } = buildMemoryImpl({ credentialByClient: credential })
+    await expect(
+      impl.authenticateItemlessNotification({ clientId: '', hmac: 'NOT_REQUIRED' }),
+    ).resolves.toEqual({ ok: false, hmac: 'NOT_REQUIRED', reason: 'PAYLOAD_INCOMPLETE' })
+    await expect(
+      impl.authenticateItemlessNotification({ clientId, hmac: 'NOT_REQUIRED' }),
+    ).resolves.toEqual({ ok: true, hmac: 'NOT_REQUIRED' })
   })
 
   it('falha ao atualizar desfecho em radar_pluggy_webhook_delivery_raw loga erro sem estourar exceção', async () => {
@@ -214,17 +227,38 @@ describe('AcceptPluggyWebhookImpl — criptografia HMAC, anti-bypass e resiliên
   })
 })
 
-// Requer MySQL alcançável: prova a decifragem real do segredo de conector por credencial do item.
-describe('AcceptPluggyWebhookImpl — integração MySQL com segredo cifrado', () => {
-  const sequelize = createDatabaseConnection(testDatabaseConfig())
+// Requer MySQL alcançável: prova a resolução do vínculo sem provisionamento de webhook.
+describe('AcceptPluggyWebhookImpl — integração MySQL sem provisionamento de webhook', () => {
+  const dbConfig = testDatabaseConfig()
+  // Pool de 1 conexão fixa: garante que a `TEMPORARY TABLE` de eventos viva na mesma sessão MySQL do
+  // começo ao fim da suíte sem disputar `radar_pluggy_webhook_events` nem metadata lock global.
+  const sequelize = new Sequelize({
+    dialect: 'mysql',
+    host: dbConfig.host,
+    port: dbConfig.port,
+    database: dbConfig.database,
+    username: dbConfig.username,
+    password: dbConfig.password,
+    logging: false,
+    dialectOptions: dbConfig.dialectOptions,
+    pool: { max: 1, min: 1, idle: 60_000 },
+  })
   const credentialModel = definePluggyCredentialModel(sequelize)
   const credentialItemModel = definePluggyCredentialItemModel(sequelize)
-  const webhookEventModel = definePluggyWebhookEventModel(sequelize)
+  // Tabela espelho (`LIKE radar_pluggy_webhook_events`): preserva a constraint única real de `event_id`
+  // no MySQL sem competir com o `claimNextPending()` global de `pluggy-webhook-event.rep.test.ts`.
+  const isolatedEventsTable = 'test_accept_pluggy_webhook_events'
+  const webhookEventModel = sequelize.define<Model<PluggyWebhookEventRow>>(
+    'TestAcceptPluggyWebhookEvent',
+    definePluggyWebhookEventModel(sequelize).getAttributes(),
+    { tableName: isolatedEventsTable, timestamps: false },
+  )
   const deliveryRawModel = definePluggyWebhookDeliveryRawModel(sequelize)
 
   const credentialEncryptionKey = randomBytes(32).toString('base64')
   const credentialIds: number[] = []
   const itemIds: string[] = []
+  const eventIds: string[] = []
 
   beforeAll(async () => {
     const qi = sequelize.getQueryInterface()
@@ -236,9 +270,12 @@ describe('AcceptPluggyWebhookImpl — integração MySQL com segredo cifrado', (
         // Ignora corrida paralela
       }
     }
+    await sequelize.query(
+      `CREATE TEMPORARY TABLE \`${isolatedEventsTable}\` LIKE \`radar_pluggy_webhook_events\``,
+    )
   })
 
-  function buildDbImpl() {
+  function buildDbImpl(signingSecrets: Record<string, string> = {}) {
     const container = {
       db: {
         models: {
@@ -252,7 +289,7 @@ describe('AcceptPluggyWebhookImpl — integração MySQL com segredo cifrado', (
       getTransaction: () => null,
       setTransaction: () => {},
       credentialEncryptionKey,
-      webhookSigningSecrets: {},
+      webhookSigningSecrets: signingSecrets,
       requestId: randomUUID(),
     } as unknown as AppContainer
 
@@ -262,13 +299,14 @@ describe('AcceptPluggyWebhookImpl — integração MySQL com segredo cifrado', (
     mutable.pluggyWebhookEventRep = new PluggyWebhookEventRep(container)
     mutable.pluggyWebhookDeliveryRawRep = new PluggyWebhookDeliveryRawRep(container)
     mutable.pluggyItemCredentialResolver = new PluggyItemCredentialResolver(container)
+    const impl = new AcceptPluggyWebhookImpl(container)
+    mutable.acceptPluggyWebhookImpl = impl
 
-    return { impl: new AcceptPluggyWebhookImpl(container), container }
+    return { impl, container }
   }
 
   async function seedCredential(
     container: AppContainer,
-    secret: string | undefined,
   ): Promise<{ itemId: string; clientId: string }> {
     const credentialRep = new PluggyCredentialRep(container)
     const clientId = randomUUID()
@@ -280,15 +318,6 @@ describe('AcceptPluggyWebhookImpl — integração MySQL com segredo cifrado', (
     const credentialId = credential.requireId()
     credentialIds.push(credentialId)
 
-    if (secret !== undefined) {
-      await credentialRep.saveWebhook(credentialId, {
-        secret,
-        webhookId: randomUUID(),
-        url: 'https://pluggy-connector.example.com/webhooks/pluggy',
-        event: 'all',
-      })
-    }
-
     const itemId = randomUUID()
     itemIds.push(itemId)
     await new PluggyCredentialItemRep(container).linkItem(credentialId, itemId)
@@ -297,6 +326,10 @@ describe('AcceptPluggyWebhookImpl — integração MySQL com segredo cifrado', (
   }
 
   afterEach(async () => {
+    for (const eventId of eventIds.splice(0)) {
+      await deliveryRawModel.destroy({ where: { event_id: eventId } })
+      await webhookEventModel.destroy({ where: { event_id: eventId } })
+    }
     while (itemIds.length > 0) {
       const itemId = itemIds.pop()
       if (itemId !== undefined) {
@@ -315,65 +348,107 @@ describe('AcceptPluggyWebhookImpl — integração MySQL com segredo cifrado', (
     await sequelize.close()
   })
 
-  it('autentica item vinculado com segredo cifrado e distingue falta de vínculo, falta de segredo e divergência', async () => {
+  it('aceita uma credencial vinculada sem webhook provisionado e recusa item sem vínculo', async () => {
     const { impl, container } = buildDbImpl()
-    const { itemId, clientId } = await seedCredential(container, 'segredo-certo')
-    const rawBody = Buffer.from('{}', 'utf8')
+    const { itemId, clientId } = await seedCredential(container)
+    const input = {
+      itemId,
+      clientId,
+      rawBody: Buffer.from('{}', 'utf8'),
+      signatureHeader: '',
+      hmac: 'NOT_REQUIRED' as const,
+    }
 
+    await expect(impl.authenticateItemNotification(input)).resolves.toEqual({ ok: true, hmac: 'NOT_REQUIRED' })
     await expect(
-      impl.authenticateItemNotification({
-        itemId,
-        clientId,
-        providedSecret: 'segredo-certo',
-        rawBody,
-        signatureHeader: '',
-        hmac: 'NOT_REQUIRED',
-      }),
-    ).resolves.toEqual({ ok: true, hmac: 'NOT_REQUIRED' })
-
-    await expect(
-      impl.authenticateItemNotification({
-        itemId,
-        clientId,
-        providedSecret: '',
-        rawBody,
-        signatureHeader: '',
-        hmac: 'NOT_REQUIRED',
-      }),
-    ).resolves.toEqual({ ok: false, hmac: 'NOT_REQUIRED', reason: 'CONNECTOR_SECRET_MISSING' })
-
-    await expect(
-      impl.authenticateItemNotification({
-        itemId,
-        clientId,
-        providedSecret: 'segredo-errado',
-        rawBody,
-        signatureHeader: '',
-        hmac: 'NOT_REQUIRED',
-      }),
-    ).resolves.toEqual({ ok: false, hmac: 'NOT_REQUIRED', reason: 'CONNECTOR_SECRET_MISMATCH' })
-
-    await expect(
-      impl.authenticateItemNotification({
-        itemId: randomUUID(),
-        clientId,
-        providedSecret: 'segredo-certo',
-        rawBody,
-        signatureHeader: '',
-        hmac: 'NOT_REQUIRED',
-      }),
+      impl.authenticateItemNotification({ ...input, itemId: randomUUID() }),
     ).resolves.toEqual({ ok: false, hmac: 'NOT_REQUIRED', reason: 'ITEM_NOT_LINKED' })
+  })
 
-    const unprovisioned = await seedCredential(container, undefined)
+  it.each([true, false])('aceita e deduplica sem header com assinatura configurada = %s', async (signed) => {
+    const signingSecrets: Record<string, string> = {}
+    const { container } = buildDbImpl(signingSecrets)
+    const { itemId, clientId } = await seedCredential(container)
+    const signingSecret = `whsec_${'b'.repeat(64)}`
+    if (signed) {
+      signingSecrets[clientId] = signingSecret
+    }
+    // Um registro legado ilegível não deve afetar a recepção nem com nem sem HMAC configurado.
+    await credentialModel.update(
+      {
+        webhook_id: randomUUID(),
+        webhook_url: 'https://example.com/webhooks/pluggy',
+        webhook_event: 'all',
+        webhook_secret: 'cifra-invalida',
+      },
+      { where: { client_id: clientId } },
+    )
+
+    const eventId = randomUUID()
+    eventIds.push(eventId)
+    const rawBody = Buffer.from(JSON.stringify({ itemId, clientId, eventId, event: 'item/updated' }))
+    const input = {
+      rawBody,
+      signatureHeader: signed ? signPayload(signingSecret, rawBody) : '',
+      sourceIp: undefined,
+      forwardedFor: undefined,
+      userAgent: undefined,
+    }
+    const interactor = new AcceptPluggyWebhookInteractor(container)
+
+    await expect(interactor.execute(input)).resolves.toEqual({ data: { outcome: 'ENQUEUED', alreadyKnown: false } })
+    await expect(interactor.execute(input)).resolves.toEqual({ data: { outcome: 'ENQUEUED', alreadyKnown: true } })
+    expect(await webhookEventModel.count({ where: { event_id: eventId } })).toBe(1)
+    const audit = await deliveryRawModel.findAll({ where: { event_id: eventId }, order: [['id', 'ASC']] })
+    const hmac = signed ? 'VALID' : 'NOT_REQUIRED'
+    expect(audit.map((row) => row.get())).toMatchObject([
+      { hmac, http_status: 202, reason: 'ACCEPTED' },
+      { hmac, http_status: 202, reason: 'ALREADY_KNOWN' },
+    ])
+  })
+
+  it('audita connector/status_updated sem item com 204 (EVENT_IGNORED) via HMAC ou credencial cadastrada', async () => {
+    const signedOnlyClientId = randomUUID()
+    const signingSecret = `whsec_${'c'.repeat(64)}`
+    const { container } = buildDbImpl({ [signedOnlyClientId]: signingSecret })
+    const { clientId: registeredClientId } = await seedCredential(container)
+    await credentialModel.update({ webhook_secret: 'cifra-invalida' }, { where: { client_id: registeredClientId } })
+    const interactor = new AcceptPluggyWebhookInteractor(container)
+
+    const signedEventId = randomUUID()
+    eventIds.push(signedEventId)
+    const signedBody = Buffer.from(
+      JSON.stringify({ eventId: signedEventId, event: 'connector/status_updated', clientId: signedOnlyClientId }),
+    )
     await expect(
-      impl.authenticateItemNotification({
-        itemId: unprovisioned.itemId,
-        clientId: unprovisioned.clientId,
-        providedSecret: 'qualquer',
-        rawBody,
-        signatureHeader: '',
-        hmac: 'NOT_REQUIRED',
+      interactor.execute({
+        rawBody: signedBody,
+        signatureHeader: signPayload(signingSecret, signedBody),
+        sourceIp: '52.67.145.81',
+        forwardedFor: '52.67.145.81',
+        userAgent: 'Pluggy/1.0',
       }),
-    ).resolves.toEqual({ ok: false, hmac: 'NOT_REQUIRED', reason: 'WEBHOOK_NOT_PROVISIONED' })
+    ).resolves.toEqual({ data: { outcome: 'IGNORED' } })
+
+    const unsignedEventId = randomUUID()
+    eventIds.push(unsignedEventId)
+    const unsignedBody = Buffer.from(
+      JSON.stringify({ eventId: unsignedEventId, event: 'connector/status_updated', clientId: registeredClientId }),
+    )
+    await expect(
+      interactor.execute({
+        rawBody: unsignedBody,
+        signatureHeader: '',
+        sourceIp: undefined,
+        forwardedFor: undefined,
+        userAgent: undefined,
+      }),
+    ).resolves.toEqual({ data: { outcome: 'IGNORED' } })
+
+    expect(await webhookEventModel.count({ where: { event_id: [signedEventId, unsignedEventId] } })).toBe(0)
+    const signedAudit = await deliveryRawModel.findOne({ where: { event_id: signedEventId } })
+    const unsignedAudit = await deliveryRawModel.findOne({ where: { event_id: unsignedEventId } })
+    expect(signedAudit?.get()).toMatchObject({ hmac: 'VALID', http_status: 204, reason: 'EVENT_IGNORED' })
+    expect(unsignedAudit?.get()).toMatchObject({ hmac: 'NOT_REQUIRED', http_status: 204, reason: 'EVENT_IGNORED' })
   })
 })

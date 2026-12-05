@@ -9,10 +9,14 @@ import { instrumentPluggyClient } from './pluggy-call-instrumentation.js'
 
 // União discriminada em vez de `PluggyCredential | undefined` interno: o "por que faltou" precisa
 // sobreviver até quem chama, e é o compilador que garante que os dois casos foram tratados.
-export type ItemCredentialResolution =
+type ItemCredentialResolution =
   | { credential: PluggyCredential }
   | { missing: 'LINK' }
   | { missing: 'CREDENTIAL'; credentialId: number }
+
+export type ItemClientIdResolution =
+  | { clientId: string }
+  | { missing: 'LINK' | 'CREDENTIAL' }
 
 // Resolve "de quem é este item" e "com que chave eu falo com a Pluggy por ele" — o mecanismo de
 // autenticação que nenhum caso de uso deve conhecer (arquitetura-camadas, 2.2.1).
@@ -40,10 +44,15 @@ export class PluggyItemCredentialResolver {
     this.pluggyCallRecorder = params.pluggyCallRecorder
   }
 
-  // Variante para quem precisa distinguir no log interno se faltou o vínculo em
-  // `radar_pluggy_credential_items` (`LINK`) ou a credencial apontada (`CREDENTIAL`), sem lançar.
-  async resolveCredentialFor(itemId: string): Promise<ItemCredentialResolution> {
-    return this.resolve(itemId)
+  // O recebimento só precisa identificar a aplicação do item, sem carregar os segredos da credencial.
+  async resolveClientIdFor(itemId: string): Promise<ItemClientIdResolution> {
+    const credentialId = await this.pluggyCredentialItemRep.findCredentialIdByItemId(itemId)
+    if (credentialId === undefined) {
+      return { missing: 'LINK' }
+    }
+
+    const clientId = await this.pluggyCredentialRep.findClientIdById(credentialId)
+    return clientId === undefined ? { missing: 'CREDENTIAL' } : { clientId }
   }
 
   // Variante que não lança, para quem trata as duas ausências como `undefined`. Falha de banco

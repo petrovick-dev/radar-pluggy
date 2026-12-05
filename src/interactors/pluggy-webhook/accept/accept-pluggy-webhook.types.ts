@@ -2,7 +2,7 @@ import type { ApplicationError } from '../../../shared/application-error.js'
 import type { DefaultGateway } from '../../default/default-gateway.js'
 
 // Recebimento de uma notificação da Pluggy. O caso de uso grava a tentativa bruta antes da validação,
-// verifica autenticidade (HMAC da Application quando configurado + vínculo e segredo da credencial),
+// verifica o vínculo da credencial e o HMAC da Application quando configurado,
 // distingue o motivo da decisão nos logs e na auditoria, e só enfileira eventos válidos de item.
 //
 // O payload é gatilho, não dado (fronteira-pluggy, regra 8): para a fila só saem identificadores.
@@ -29,6 +29,7 @@ export const WEBHOOK_DELIVERY_REASONS = [
   'ITEM_NOT_LINKED',
   'CREDENTIAL_NOT_FOUND',
   'CLIENT_ID_MISMATCH',
+  // Motivos históricos preservados para ler a auditoria das entregas anteriores.
   'WEBHOOK_NOT_PROVISIONED',
   'CONNECTOR_SECRET_MISSING',
   'CONNECTOR_SECRET_MISMATCH',
@@ -73,14 +74,12 @@ export interface AcceptPluggyWebhookGateway extends DefaultGateway {
   authenticateItemNotification(input: {
     itemId: string
     clientId: string
-    providedSecret: string
     rawBody: Buffer
     signatureHeader: string
     hmac: 'VALID' | 'NOT_REQUIRED'
   }): Promise<WebhookNotificationAuthResult>
   authenticateItemlessNotification(input: {
     clientId: string
-    providedSecret: string
     hmac: 'VALID' | 'NOT_REQUIRED'
   }): Promise<WebhookNotificationAuthResult>
   enqueueEvent(input: { eventId: string; itemId: string; event: string }): Promise<{ alreadyKnown: boolean }>
@@ -89,7 +88,6 @@ export interface AcceptPluggyWebhookGateway extends DefaultGateway {
 export type AcceptPluggyWebhookInput = {
   rawBody: Buffer
   signatureHeader: string
-  providedSecret: string
   sourceIp: string | undefined
   forwardedFor: string | undefined
   userAgent: string | undefined

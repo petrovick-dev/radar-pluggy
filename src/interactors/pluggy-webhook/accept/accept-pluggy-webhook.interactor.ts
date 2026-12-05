@@ -18,8 +18,8 @@ interface ParsedWebhookFields {
 }
 
 // Aceita (ou recusa) uma tentativa em `POST /webhooks/pluggy`: audita a chegada antes de validar,
-// verifica HMAC da Application sobre os bytes brutos quando configurado, valida o vínculo e o segredo
-// de conector da credencial, e enfileira o evento. A Pluggy exige 2xx em até 10 segundos e reentrega
+// verifica HMAC da Application sobre os bytes brutos quando configurado, confere a credencial
+// vinculada e enfileira o evento. A Pluggy exige 2xx em até 10 segundos e reentrega
 // respostas retentáveis (5xx/429/408) em até 3 tentativas (imediata, ~15 min e ~2 h).
 export class AcceptPluggyWebhookInteractor {
   private readonly gateway: AcceptPluggyWebhookGateway
@@ -66,13 +66,12 @@ export class AcceptPluggyWebhookInteractor {
       }
 
       if (parsed.itemId.length === 0) {
-        return await this.handleItemlessEvent(deliveryId, parsed, input.providedSecret, signature.hmac)
+        return await this.handleItemlessEvent(deliveryId, parsed, signature.hmac)
       }
 
       const auth = await this.gateway.authenticateItemNotification({
         itemId: parsed.itemId,
         clientId: parsed.clientId,
-        providedSecret: input.providedSecret,
         rawBody: input.rawBody,
         signatureHeader: input.signatureHeader,
         hmac: signature.hmac,
@@ -128,7 +127,6 @@ export class AcceptPluggyWebhookInteractor {
   private async handleItemlessEvent(
     deliveryId: number,
     parsed: ParsedWebhookFields,
-    providedSecret: string,
     hmac: 'VALID' | 'NOT_REQUIRED',
   ): Promise<AcceptPluggyWebhookOutput> {
     if (!PluggyWebhookEvent.isItemlessIgnoredEvent(parsed.event)) {
@@ -137,7 +135,6 @@ export class AcceptPluggyWebhookInteractor {
 
     const auth = await this.gateway.authenticateItemlessNotification({
       clientId: parsed.clientId,
-      providedSecret,
       hmac,
     })
     if (!auth.ok) {

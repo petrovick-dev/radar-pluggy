@@ -26,7 +26,6 @@ function buildInput(
   return {
     rawBody,
     signatureHeader: 't=1700000000,v1=abcd',
-    providedSecret: 'segredo-conector',
     sourceIp: '52.67.145.81',
     forwardedFor: '52.67.145.81',
     userAgent: 'Pluggy/1.0',
@@ -174,6 +173,89 @@ describe('AcceptPluggyWebhookInteractor', () => {
     expect(errorLogs).toEqual([])
   })
 
+  it('evento connector/status_updated não autenticado recusa com 503 em error sem ignorar', async () => {
+    const { gateway, outcomes, enqueued, infoLogs, errorLogs } = buildGateway({
+      verifyApplicationSignature: () => ({ ok: true, hmac: 'NOT_REQUIRED' }),
+      authenticateItemlessNotification: async () => ({
+        ok: false,
+        hmac: 'NOT_REQUIRED',
+        reason: 'CREDENTIAL_NOT_FOUND',
+      }),
+    })
+
+    const result = await buildInteractor(gateway).execute(
+      buildInput({ eventId: 'evt-conn-1', event: 'connector/status_updated', clientId: CLIENT_ID }),
+    )
+
+    expect(result.error?.errorType).toBe('PLUGGY_WEBHOOK_NOT_ACCEPTED')
+    expect(enqueued).toEqual([])
+    expect(infoLogs).toEqual([])
+    expect(outcomes).toEqual([{ deliveryId: 91, hmac: 'NOT_REQUIRED', reason: 'CREDENTIAL_NOT_FOUND', httpStatus: 503 }])
+    expect(errorLogs[0]?.extra).toMatchObject({
+      reason: 'CREDENTIAL_NOT_FOUND',
+      hmac: 'NOT_REQUIRED',
+      httpStatus: 503,
+    })
+  })
+
+  it('recusa com PAYLOAD_INCOMPLETE antes de autenticar vínculo quando falta event ou eventId', async () => {
+    let itemlessAuthCalls = 0
+    const missingEventId = buildGateway({
+      authenticateItemlessNotification: async ({ hmac }) => {
+        itemlessAuthCalls++
+        return { ok: true, hmac }
+      },
+    })
+    const resNoEventId = await buildInteractor(missingEventId.gateway).execute(
+      buildInput({ eventId: '   ', event: 'connector/status_updated', clientId: CLIENT_ID }),
+    )
+    expect(resNoEventId.error?.errorType).toBe('PLUGGY_WEBHOOK_NOT_ACCEPTED')
+    expect(itemlessAuthCalls).toBe(0)
+    expect(missingEventId.outcomes).toEqual([
+      { deliveryId: 91, hmac: 'VALID', reason: 'PAYLOAD_INCOMPLETE', httpStatus: 503 },
+    ])
+
+    const missingEvent = buildGateway()
+    const resNoEvent = await buildInteractor(missingEvent.gateway).execute(
+      buildInput({ eventId: 'evt-1', event: '', itemId: ITEM_ID, clientId: CLIENT_ID }),
+    )
+    expect(resNoEvent.error?.errorType).toBe('PLUGGY_WEBHOOK_NOT_ACCEPTED')
+    expect(missingEvent.getItemAuthCalls()).toBe(0)
+    expect(missingEvent.outcomes).toEqual([
+      { deliveryId: 91, hmac: 'VALID', reason: 'PAYLOAD_INCOMPLETE', httpStatus: 503 },
+    ])
+  })
+
+  it('propaga hmac efetivo devolvido por authenticateItemNotification quando clientId vem omitido no payload', async () => {
+    const promoted = buildGateway({
+      verifyApplicationSignature: () => ({ ok: true, hmac: 'NOT_REQUIRED' }),
+      authenticateItemNotification: async () => ({ ok: true, hmac: 'VALID' }),
+    })
+    const okResult = await buildInteractor(promoted.gateway).execute(
+      buildInput({ eventId: 'evt-1', itemId: ITEM_ID, event: 'item/updated' }),
+    )
+    expect(okResult.data).toEqual({ outcome: 'ENQUEUED', alreadyKnown: false })
+    expect(promoted.outcomes).toEqual([{ deliveryId: 91, hmac: 'VALID', reason: 'ACCEPTED', httpStatus: 202 }])
+    expect(promoted.infoLogs[0]?.extra).toMatchObject({ hmac: 'VALID', reason: 'ACCEPTED' })
+
+    const rejected = buildGateway({
+      verifyApplicationSignature: () => ({ ok: true, hmac: 'NOT_REQUIRED' }),
+      authenticateItemNotification: async () => ({
+        ok: false,
+        hmac: 'MISSING',
+        reason: 'SIGNATURE_MISSING',
+      }),
+    })
+    const errResult = await buildInteractor(rejected.gateway).execute(
+      buildInput({ eventId: 'evt-1', itemId: ITEM_ID, event: 'item/updated' }),
+    )
+    expect(errResult.error?.errorType).toBe('PLUGGY_WEBHOOK_NOT_ACCEPTED')
+    expect(rejected.outcomes).toEqual([
+      { deliveryId: 91, hmac: 'MISSING', reason: 'SIGNATURE_MISSING', httpStatus: 503 },
+    ])
+    expect(rejected.errorLogs[0]?.extra).toMatchObject({ hmac: 'MISSING', reason: 'SIGNATURE_MISSING' })
+  })
+
   it('evento de item sem itemId recusa com PAYLOAD_INCOMPLETE em error (503)', async () => {
     const { gateway, outcomes, enqueued, errorLogs } = buildGateway()
 
@@ -192,9 +274,6 @@ describe('AcceptPluggyWebhookInteractor', () => {
       'ITEM_NOT_LINKED',
       'CREDENTIAL_NOT_FOUND',
       'CLIENT_ID_MISMATCH',
-      'WEBHOOK_NOT_PROVISIONED',
-      'CONNECTOR_SECRET_MISSING',
-      'CONNECTOR_SECRET_MISMATCH',
     ]
 
     for (const reason of reasons) {

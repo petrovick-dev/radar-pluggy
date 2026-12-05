@@ -1,5 +1,4 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
-import type { PluggyCredential } from '../../../entities/pluggy-credential.js'
 import type { AppContainer } from '../../../infra/bootstrap/register.js'
 import type {
   AcceptPluggyWebhookGateway,
@@ -22,7 +21,7 @@ const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/i
 
 // Gateway do caso de uso `accept-pluggy-webhook`. Concentra o mecanismo: auditoria pré-validação em
 // autocommit, verificação criptográfica `X-Pluggy-Signature` sobre os bytes originais, resolução do
-// vínculo item→credencial e comparação em tempo constante do segredo de conector.
+// vínculo item→credencial e conferência da Application dona do item.
 export default class AcceptPluggyWebhookImpl
   extends DefaultInteractorGatewayImpl
   implements AcceptPluggyWebhookGateway
@@ -93,19 +92,18 @@ export default class AcceptPluggyWebhookImpl
   async authenticateItemNotification(input: {
     itemId: string
     clientId: string
-    providedSecret: string
     rawBody: Buffer
     signatureHeader: string
     hmac: 'VALID' | 'NOT_REQUIRED'
   }): Promise<WebhookNotificationAuthResult> {
-    const resolution = await this.pluggyItemCredentialResolver.resolveCredentialFor(input.itemId)
+    const resolution = await this.pluggyItemCredentialResolver.resolveClientIdFor(input.itemId)
     if ('missing' in resolution) {
       const reason = resolution.missing === 'LINK' ? 'ITEM_NOT_LINKED' : 'CREDENTIAL_NOT_FOUND'
       return { ok: false, hmac: input.hmac, reason }
     }
 
-    const { credential } = resolution
-    if (input.clientId.length > 0 && credential.getClientId() !== input.clientId) {
+    const { clientId } = resolution
+    if (input.clientId.length > 0 && clientId !== input.clientId) {
       return { ok: false, hmac: input.hmac, reason: 'CLIENT_ID_MISMATCH' }
     }
 
@@ -113,7 +111,7 @@ export default class AcceptPluggyWebhookImpl
     // exige e valida a assinatura contra o segredo dessa Application (impede bypass por omissão).
     let effectiveHmac: 'VALID' | 'NOT_REQUIRED' = input.hmac
     if (effectiveHmac !== 'VALID') {
-      const credentialSigningSecret = this.signingSecretFor(credential.getClientId())
+      const credentialSigningSecret = this.signingSecretFor(clientId)
       if (credentialSigningSecret !== undefined) {
         const verification = verifyHmacHeader(credentialSigningSecret, input.rawBody, input.signatureHeader)
         if (!verification.ok) {
@@ -123,27 +121,22 @@ export default class AcceptPluggyWebhookImpl
       }
     }
 
-    return verifyCredentialConnectorSecret(credential, input.providedSecret, effectiveHmac)
+    return { ok: true, hmac: effectiveHmac }
   }
 
   async authenticateItemlessNotification(input: {
     clientId: string
-    providedSecret: string
     hmac: 'VALID' | 'NOT_REQUIRED'
   }): Promise<WebhookNotificationAuthResult> {
     if (input.clientId.length === 0) {
       return { ok: false, hmac: input.hmac, reason: 'PAYLOAD_INCOMPLETE' }
     }
 
-    const credential = await this.pluggyCredentialRep.findByClientId(input.clientId)
-    if (!credential) {
-      if (input.hmac === 'VALID') {
-        return { ok: true, hmac: 'VALID' }
-      }
-      return { ok: false, hmac: input.hmac, reason: 'CREDENTIAL_NOT_FOUND' }
+    if (input.hmac === 'VALID' || (await this.pluggyCredentialRep.hasClientId(input.clientId))) {
+      return { ok: true, hmac: input.hmac }
     }
 
-    return verifyCredentialConnectorSecret(credential, input.providedSecret, input.hmac)
+    return { ok: false, hmac: input.hmac, reason: 'CREDENTIAL_NOT_FOUND' }
   }
 
   async enqueueEvent(input: { eventId: string; itemId: string; event: string }): Promise<{ alreadyKnown: boolean }> {
@@ -157,24 +150,6 @@ export default class AcceptPluggyWebhookImpl
     }
     return this.webhookSigningSecrets[clientId]
   }
-}
-
-function verifyCredentialConnectorSecret(
-  credential: PluggyCredential,
-  providedSecret: string,
-  hmac: 'VALID' | 'NOT_REQUIRED',
-): WebhookNotificationAuthResult {
-  const webhook = credential.getWebhook()
-  if (!webhook) {
-    return { ok: false, hmac, reason: 'WEBHOOK_NOT_PROVISIONED' }
-  }
-  if (providedSecret.length === 0) {
-    return { ok: false, hmac, reason: 'CONNECTOR_SECRET_MISSING' }
-  }
-  if (!secretsMatch(webhook.secret, providedSecret)) {
-    return { ok: false, hmac, reason: 'CONNECTOR_SECRET_MISMATCH' }
-  }
-  return { ok: true, hmac }
 }
 
 function verifyHmacHeader(
