@@ -27,11 +27,10 @@ function buildResponse() {
   return { res, sent }
 }
 
-function buildRequest(output: AcceptPluggyWebhookOutput, secret = 'segredo'): Request & ScopedRequest {
+function buildRequest(output: AcceptPluggyWebhookOutput): Request & ScopedRequest {
   return {
     ip: '52.67.145.81',
     headers: {
-      'x-pluggy-connector-secret': secret,
       'x-pluggy-signature': 't=1700000000,v1=abcd',
       'x-forwarded-for': '52.67.145.81',
       'user-agent': 'Pluggy/1.0',
@@ -113,8 +112,8 @@ describe('createPluggyWebhookHandler', () => {
     }
   })
 
-  it('cookie de sessão de usuário não substitui o segredo do webhook', async () => {
-    let received: { providedSecret?: string } = {}
+  it('cookie de sessão de usuário não substitui a assinatura do webhook', async () => {
+    let received: { signatureHeader?: string } = {}
     const { res, sent } = buildResponse()
     const handler = createPluggyWebhookHandler(container, () => {})
 
@@ -123,7 +122,7 @@ describe('createPluggyWebhookHandler', () => {
       body: Buffer.from('{}', 'utf8'),
       container: {
         resolve: () => ({
-          execute: async (input: { providedSecret?: string }) => {
+          execute: async (input: { signatureHeader?: string }) => {
             received = input
             return { error: new ApplicationError('PLUGGY_WEBHOOK_NOT_ACCEPTED') }
           },
@@ -133,7 +132,7 @@ describe('createPluggyWebhookHandler', () => {
 
     await handler(req, res)
 
-    expect(received.providedSecret).toBe('')
+    expect(received.signatureHeader).toBe('')
     expect(sent.status).toBe(503)
   })
 

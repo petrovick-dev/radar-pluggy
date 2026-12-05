@@ -87,13 +87,23 @@ export class PluggyCredentialRep {
     return row ? toEntity(row.get(), this.credentialEncryptionKey) : undefined
   }
 
-  async findByClientId(clientId: string): Promise<PluggyCredential | undefined> {
+  async findClientIdById(id: number): Promise<string | undefined> {
+    const transaction = this.getTransaction(DB_NAMES.MAIN)
+    const row = await this.model.findByPk(id, {
+      attributes: ['client_id'],
+      ...(transaction ? { transaction } : {}),
+    })
+    return row?.get().client_id
+  }
+
+  async hasClientId(clientId: string): Promise<boolean> {
     const transaction = this.getTransaction(DB_NAMES.MAIN)
     const row = await this.model.findOne({
+      attributes: ['client_id'],
       where: { client_id: clientId },
       ...(transaction ? { transaction } : {}),
     })
-    return row ? toEntity(row.get(), this.credentialEncryptionKey) : undefined
+    return row !== null
   }
 
   async findByPersonId(personId: number): Promise<PluggyCredential[]> {

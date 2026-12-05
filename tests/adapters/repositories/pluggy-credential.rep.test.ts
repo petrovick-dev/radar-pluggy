@@ -8,7 +8,7 @@ import { testDatabaseConfig } from '../../support/test-database-config.js'
 import { ApplicationError } from '../../../src/shared/application-error.js'
 
 // Requer MySQL alcançável, mesma infraestrutura do teste de contrato — ver aquele arquivo.
-describe('PluggyCredentialRep.create', () => {
+describe('PluggyCredentialRep', () => {
   const sequelize = createDatabaseConnection(testDatabaseConfig())
   const model = definePluggyCredentialModel(sequelize)
   const repository = new PluggyCredentialRep({
@@ -92,5 +92,30 @@ describe('PluggyCredentialRep.create', () => {
     expect(found).toHaveLength(2)
 
     expect(await repository.findByPersonId(999_999_999)).toEqual([])
+  })
+
+  it('findClientIdById e hasClientId consultam apenas client_id sem decifrar segredos', async () => {
+    const clientId = randomUUID()
+    clientIdsToCleanup.push(clientId)
+
+    const created = await repository.create({ personId: 1, clientId, clientSecret: 'segredo-em-claro' })
+    const credentialId = created.requireId()
+
+    await model.update(
+      {
+        client_secret: 'cifra-invalida',
+        webhook_secret: 'cifra-invalida',
+        webhook_id: randomUUID(),
+        webhook_url: 'https://example.com/webhooks/pluggy',
+        webhook_event: 'all',
+      },
+      { where: { id: credentialId } },
+    )
+
+    await expect(repository.findClientIdById(credentialId)).resolves.toBe(clientId)
+    await expect(repository.findClientIdById(999_999_999)).resolves.toBeUndefined()
+
+    await expect(repository.hasClientId(clientId)).resolves.toBe(true)
+    await expect(repository.hasClientId(randomUUID())).resolves.toBe(false)
   })
 })

@@ -30,5 +30,6 @@
   - Nunca edite migrations já aplicadas; sempre crie uma nova migration.
 - **Limites de Escopo**:
   - Não gere `fiscal_event` nem concilie automaticamente com notas de corretagem (fora de escopo).
-  - Nunca execute `git add` ou `git commit`.
+  - Nunca execute `git commit` com author.
+  - Nunca faça merge de PR.
   - Não execute a task 8.2 (acionamento de agentes externos).

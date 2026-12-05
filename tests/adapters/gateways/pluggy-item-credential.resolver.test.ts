@@ -22,7 +22,7 @@ function buildResolver(options: {
 
   const container = {
     pluggyCredentialItemRep: { findCredentialIdByItemId, findByItemId },
-    pluggyCredentialRep: { findById },
+    pluggyCredentialRep: { findById, findClientIdById: vi.fn().mockResolvedValue(options.credentialById?.getClientId()) },
     pluggyClientGateway: { clientFor: options.clientFor ?? vi.fn().mockReturnValue({ id: 'cliente-do-sdk' }) },
     pluggyCallRecorder: { record: () => {} },
   } as unknown as AppContainer
@@ -50,17 +50,17 @@ describe('PluggyItemCredentialResolver', () => {
     })
   })
 
-  it('resolveCredentialFor devolve união discriminada distinguindo falta de vínculo de falta de credencial', async () => {
+  it('resolveClientIdFor devolve união discriminada sem carregar segredos e distinguindo falta de vínculo de falta de credencial', async () => {
     const comVinculo = buildResolver({ credentialIdByItem: 42, credentialById: credential })
-    await expect(comVinculo.resolver.resolveCredentialFor('item-1')).resolves.toEqual({ credential })
+    await expect(comVinculo.resolver.resolveClientIdFor('item-1')).resolves.toEqual({ clientId: credential.getClientId() })
+    expect(comVinculo.findById).not.toHaveBeenCalled()
 
     const semVinculo = buildResolver({ credentialIdByItem: undefined })
-    await expect(semVinculo.resolver.resolveCredentialFor('item-1')).resolves.toEqual({ missing: 'LINK' })
+    await expect(semVinculo.resolver.resolveClientIdFor('item-1')).resolves.toEqual({ missing: 'LINK' })
 
     const semCredencial = buildResolver({ credentialIdByItem: 42, credentialById: undefined })
-    await expect(semCredencial.resolver.resolveCredentialFor('item-1')).resolves.toEqual({
+    await expect(semCredencial.resolver.resolveClientIdFor('item-1')).resolves.toEqual({
       missing: 'CREDENTIAL',
-      credentialId: 42,
     })
   })
 
