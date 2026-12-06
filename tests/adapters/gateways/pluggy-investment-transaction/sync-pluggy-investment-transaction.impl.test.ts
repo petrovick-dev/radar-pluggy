@@ -5,16 +5,13 @@ import { Sequelize, type Model, type Transaction } from 'sequelize'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import SyncPluggyInvestmentTransactionImpl from '../../../../src/adapters/gateways/pluggy-investment-transaction/sync-pluggy-investment-transaction.impl.js'
 import { PluggyInvestmentTransactionsGateway } from '../../../../src/adapters/gateways/pluggy-investment-transactions.gateway.js'
-import { PluggyConsentRep } from '../../../../src/adapters/repositories/pluggy-consent.rep.js'
 import { PluggyCredentialItemRep } from '../../../../src/adapters/repositories/pluggy-credential-item.rep.js'
 import { PluggyCredentialRep } from '../../../../src/adapters/repositories/pluggy-credential.rep.js'
 import { PluggyInvestmentTransactionRawRep } from '../../../../src/adapters/repositories/pluggy-investment-transaction-raw.rep.js'
 import { PluggyInvestmentTransactionScheduleRep } from '../../../../src/adapters/repositories/pluggy-investment-transaction-schedule.rep.js'
 import { PluggyInvestmentTransactionRep } from '../../../../src/adapters/repositories/pluggy-investment-transaction.rep.js'
-import { PluggyItemObservationRep } from '../../../../src/adapters/repositories/pluggy-item-observation.rep.js'
 import type { AppContainer } from '../../../../src/infra/bootstrap/register.js'
 import { DB_NAMES } from '../../../../src/infra/db/models.js'
-import { definePluggyConsentModel } from '../../../../src/infra/db/models/pluggy-consent-model.js'
 import { definePluggyCredentialItemModel } from '../../../../src/infra/db/models/pluggy-credential-item-model.js'
 import { definePluggyCredentialModel } from '../../../../src/infra/db/models/pluggy-credential-model.js'
 import { definePluggyInvestmentTransactionModel } from '../../../../src/infra/db/models/pluggy-investment-transaction-model.js'
@@ -23,7 +20,6 @@ import {
   definePluggyInvestmentTransactionScheduleModel,
   type PluggyInvestmentTransactionScheduleRow,
 } from '../../../../src/infra/db/models/pluggy-investment-transaction-schedule-model.js'
-import { definePluggyItemObservationModel } from '../../../../src/infra/db/models/pluggy-item-observation-model.js'
 import { SyncPluggyInvestmentTransactionInteractor } from '../../../../src/interactors/pluggy-investment-transaction/sync/sync-pluggy-investment-transaction.interactor.js'
 import type { TransactionPageItem } from '../../../../src/interactors/pluggy-investment-transaction/sync/sync-pluggy-investment-transaction.types.js'
 import { testDatabaseConfig } from '../../../support/test-database-config.js'
@@ -96,8 +92,6 @@ describe('SyncPluggyInvestmentTransactionImpl (MySQL)', () => {
     ),
     pluggyInvestmentTransaction: definePluggyInvestmentTransactionModel(sequelize),
     pluggyInvestmentTransactionRaw: definePluggyInvestmentTransactionRawModel(sequelize),
-    pluggyConsent: definePluggyConsentModel(sequelize),
-    pluggyItemObservation: definePluggyItemObservationModel(sequelize),
   }
 
   let currentTx: Transaction | null = null
@@ -130,8 +124,6 @@ describe('SyncPluggyInvestmentTransactionImpl (MySQL)', () => {
   const scheduleRep = new PluggyInvestmentTransactionScheduleRep(baseContainer)
   const txRep = new PluggyInvestmentTransactionRep(baseContainer)
   const txRawRep = new PluggyInvestmentTransactionRawRep(baseContainer)
-  const consentRep = new PluggyConsentRep(baseContainer)
-  const observationRep = new PluggyItemObservationRep(baseContainer)
 
   const impl = new SyncPluggyInvestmentTransactionImpl({
     ...baseContainer,
@@ -140,8 +132,6 @@ describe('SyncPluggyInvestmentTransactionImpl (MySQL)', () => {
     pluggyInvestmentTransactionScheduleRep: scheduleRep,
     pluggyInvestmentTransactionRep: txRep,
     pluggyInvestmentTransactionRawRep: txRawRep,
-    pluggyConsentRep: consentRep,
-    pluggyItemObservationRep: observationRep,
   } as unknown as AppContainer)
 
   const clientIds: string[] = []
@@ -177,8 +167,6 @@ describe('SyncPluggyInvestmentTransactionImpl (MySQL)', () => {
       await models.pluggyInvestmentTransactionRaw.destroy({ where: { item_id: id } })
       await models.pluggyInvestmentTransaction.destroy({ where: { item_id: id } })
       await models.pluggyInvestmentTransactionSchedule.destroy({ where: { item_id: id } })
-      await models.pluggyConsent.destroy({ where: { item_id: id } })
-      await models.pluggyItemObservation.destroy({ where: { item_id: id } })
       await models.pluggyCredentialItem.destroy({ where: { item_id: id } })
     }
     while (clientIds.length > 0) {
@@ -297,7 +285,7 @@ describe('SyncPluggyInvestmentTransactionImpl (MySQL)', () => {
     expect(await models.pluggyInvestmentTransaction.count({ where: { item_id: itemId } })).toBe(0)
   })
 
-  it('agenda nova com histórico já persistido e resposta vazia classifica como INCONCLUSIVE', async () => {
+  it('resposta vazia na página 1 conclui como DONE em todas as rodadas, mesmo já existindo last_synced_at e sem observation/consent locais', async () => {
     const clientId = randomUUID()
     const itemId = randomUUID()
     const invId = randomUUID()
@@ -306,14 +294,44 @@ describe('SyncPluggyInvestmentTransactionImpl (MySQL)', () => {
 
     const cred = await credentialRep.create({ personId: 1, clientId, clientSecret: 'sec' })
     await credentialItemRep.linkItem(cred.requireId(), itemId)
-    await txRep.save({ ...txDto(invId, 'tx-existing'), itemId })
+    await scheduleRep.registerIfMissing({ itemId, investmentId: invId, delayMs: -5_000 })
 
-    // Sem observation nem consent locais: apesar de last_synced_at = NULL, já existem transações no banco.
-    const evalResult = await impl.evaluateEmptySource(itemId, invId, false)
-    expect(evalResult).toEqual({
-      kind: 'INCONCLUSIVE',
-      errorType: 'PLUGGY_INVESTMENT_TRANSACTIONS_EMPTY_INCONCLUSIVE',
+    fakeSdkClient.fetchInvestmentTransactions = (async () => ({
+      page: 1,
+      total: 0,
+      totalPages: 0,
+      results: [],
+    })) as never
+
+    const interactor = new SyncPluggyInvestmentTransactionInteractor({
+      syncPluggyInvestmentTransactionImpl: impl,
+    } as unknown as AppContainer)
+
+    const run1 = await interactor.execute({ batchSize: 1, scheduleDelayMs: 60_000 })
+    expect(run1.data?.schedulesProcessed).toBe(1)
+    expect(run1.data?.schedulesFailed).toBe(0)
+
+    const createdSchedule = await models.pluggyInvestmentTransactionSchedule.findOne({
+      where: { item_id: itemId, investment_id: invId },
     })
+    expect(createdSchedule?.get('state')).toBe('DONE')
+    expect(createdSchedule?.get('last_synced_at')).not.toBeNull()
+
+    await models.pluggyInvestmentTransactionSchedule.update(
+      { next_run_at: new Date(Date.now() - 1000) },
+      { where: { id: createdSchedule!.get('id') as number } },
+    )
+
+    const run2 = await interactor.execute({ batchSize: 1, scheduleDelayMs: 60_000 })
+    expect(run2.data?.schedulesProcessed).toBe(1)
+    expect(run2.data?.schedulesFailed).toBe(0)
+    expect(warnLogs).toHaveLength(0)
+
+    const afterRun2 = await models.pluggyInvestmentTransactionSchedule.findByPk(
+      createdSchedule!.get('id') as number,
+    )
+    expect(afterRun2?.get('state')).toBe('DONE')
+    expect(afterRun2?.get('last_error')).toBeNull()
   })
 
   it('retomada a partir de next_page > 1 com totalPages constante não avança last_synced_at e o ciclo seguinte captura item deslocado', async () => {

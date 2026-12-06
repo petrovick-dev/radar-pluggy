@@ -1,23 +1,18 @@
 import type { AppContainer } from '../../../infra/bootstrap/register.js'
 import type {
   ClaimedInvestmentSchedule,
-  EmptySourceEvaluation,
   SyncPluggyInvestmentTransactionGateway,
   TransactionPageData,
   TransactionPageItem,
 } from '../../../interactors/pluggy-investment-transaction/sync/sync-pluggy-investment-transaction.types.js'
-import type { PluggyConsentRep } from '../../repositories/pluggy-consent.rep.js'
 import type { PluggyCredentialItemRep } from '../../repositories/pluggy-credential-item.rep.js'
 import type { PluggyCredentialRep } from '../../repositories/pluggy-credential.rep.js'
 import type { PluggyInvestmentTransactionRawRep } from '../../repositories/pluggy-investment-transaction-raw.rep.js'
 import type { PluggyInvestmentTransactionScheduleRep } from '../../repositories/pluggy-investment-transaction-schedule.rep.js'
 import type { PluggyInvestmentTransactionRep } from '../../repositories/pluggy-investment-transaction.rep.js'
-import type { PluggyItemObservationRep } from '../../repositories/pluggy-item-observation.rep.js'
 import DefaultInteractorGatewayImpl from '../default-gateway.impl.js'
 import type { PluggyInvestmentTransactionsGateway } from '../pluggy-investment-transactions.gateway.js'
 import type { PluggyItemCredentialResolver } from '../pluggy-item-credential.resolver.js'
-import type { PluggyProductKey, PluggyProductStatus } from '../pluggy-items.gateway.js'
-import { isUsable } from '../pluggy-source-state.js'
 
 export default class SyncPluggyInvestmentTransactionImpl
   extends DefaultInteractorGatewayImpl
@@ -30,8 +25,6 @@ export default class SyncPluggyInvestmentTransactionImpl
   private readonly pluggyInvestmentTransactionScheduleRep: PluggyInvestmentTransactionScheduleRep
   private readonly pluggyInvestmentTransactionRep: PluggyInvestmentTransactionRep
   private readonly pluggyInvestmentTransactionRawRep: PluggyInvestmentTransactionRawRep
-  private readonly pluggyConsentRep: PluggyConsentRep
-  private readonly pluggyItemObservationRep: PluggyItemObservationRep
 
   constructor(params: AppContainer) {
     super(params)
@@ -42,8 +35,6 @@ export default class SyncPluggyInvestmentTransactionImpl
     this.pluggyInvestmentTransactionScheduleRep = params.pluggyInvestmentTransactionScheduleRep
     this.pluggyInvestmentTransactionRep = params.pluggyInvestmentTransactionRep
     this.pluggyInvestmentTransactionRawRep = params.pluggyInvestmentTransactionRawRep
-    this.pluggyConsentRep = params.pluggyConsentRep
-    this.pluggyItemObservationRep = params.pluggyItemObservationRep
   }
 
   async claimNextDueSchedule(options: {
@@ -191,45 +182,6 @@ export default class SyncPluggyInvestmentTransactionImpl
       await this.cancelProcess()
       throw err
     }
-  }
-
-  async evaluateEmptySource(
-    itemId: string,
-    investmentId: string,
-    hasLastSyncedAt: boolean,
-  ): Promise<EmptySourceEvaluation> {
-    const consent = await this.pluggyConsentRep.findByItemId(itemId)
-    if (consent !== undefined) {
-      const status = consent.statusAt(new Date())
-      if (status === 'REVOKED') {
-        return { kind: 'RECONNECT_REQUIRED', errorType: 'PLUGGY_CONSENT_REVOKED' }
-      }
-      if (status === 'EXPIRED') {
-        return { kind: 'RECONNECT_REQUIRED', errorType: 'PLUGGY_CONSENT_EXPIRED' }
-      }
-    }
-
-    const observation = await this.pluggyItemObservationRep.read(itemId)
-    if (observation !== undefined) {
-      const usable = isUsable(
-        {
-          executionStatus: observation.getExecutionStatus(),
-          products: (observation.getStatusDetail() ?? {}) as Partial<Record<PluggyProductKey, PluggyProductStatus>>,
-        },
-        'INVESTMENT_TRANSACTIONS',
-      )
-      if (!usable) {
-        return { kind: 'SOURCE_UNAVAILABLE', errorType: 'PLUGGY_ITEM_SOURCE_NOT_USABLE' }
-      }
-    }
-
-    const hadTransactions =
-      hasLastSyncedAt || (await this.pluggyInvestmentTransactionRep.existsForInvestment(itemId, investmentId))
-    if (hadTransactions && (consent === undefined || observation === undefined)) {
-      return { kind: 'INCONCLUSIVE', errorType: 'PLUGGY_INVESTMENT_TRANSACTIONS_EMPTY_INCONCLUSIVE' }
-    }
-
-    return { kind: 'VALID_EMPTY' }
   }
 
   async completeEmptySchedule(input: {
