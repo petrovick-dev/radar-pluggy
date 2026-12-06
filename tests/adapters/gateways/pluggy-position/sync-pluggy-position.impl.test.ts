@@ -491,30 +491,6 @@ describe('SyncPluggyPositionImpl.saveConsentStatus', () => {
   const consentRawModel = definePluggyConsentRawModel(sequelize)
   const itemIdsToCleanup: string[] = []
 
-  beforeAll(async () => {
-    const queryInterface = sequelize.getQueryInterface()
-    const cols = await queryInterface.describeTable('radar_pluggy_consents')
-    if (!cols.products) {
-      const { createRequire } = await import('node:module')
-      const require = createRequire(import.meta.url)
-      const { Sequelize } = await import('sequelize')
-      const migration = require('../../../../src/infra/db/migrations/20260906180300-adicionar-escopo-em-pluggy-connector-consents.cjs') as {
-        up: (queryInterface: unknown, sequelizeLib: typeof Sequelize) => Promise<void>
-      }
-      await migration.up(queryInterface, Sequelize)
-    }
-    const tables = await queryInterface.showAllTables()
-    if (!tables.includes('radar_pluggy_consent_raw')) {
-      const { createRequire } = await import('node:module')
-      const require = createRequire(import.meta.url)
-      const { Sequelize } = await import('sequelize')
-      const rawMigration = require('../../../../src/infra/db/migrations/20260906181100-criar-pluggy-connector-consent-raw.cjs') as {
-        up: (queryInterface: unknown, sequelizeLib: typeof Sequelize) => Promise<void>
-      }
-      await rawMigration.up(queryInterface, Sequelize)
-    }
-  })
-
   function buildContainer(rawRepOverride?: { save: () => Promise<never> }) {
     const transactions = new Map<string, Transaction | null>()
 
@@ -539,8 +515,8 @@ describe('SyncPluggyPositionImpl.saveConsentStatus', () => {
   }
 
   afterEach(async () => {
-    const itemId = itemIdsToCleanup.pop()
-    if (itemId !== undefined) {
+    let itemId: string | undefined
+    while ((itemId = itemIdsToCleanup.pop()) !== undefined) {
       await consentModel.destroy({ where: { item_id: itemId } })
       await consentRawModel.destroy({ where: { item_id: itemId } })
     }
@@ -570,6 +546,44 @@ describe('SyncPluggyPositionImpl.saveConsentStatus', () => {
     expect(await consentRawModel.count({ where: { item_id: itemId } })).toBe(1)
   })
 
+  it('persiste dois itens distintos compartilhando o mesmo consentId com seus logs brutos', async () => {
+    const firstItemId = randomUUID()
+    const secondItemId = randomUUID()
+    const sharedConsentId = randomUUID()
+    itemIdsToCleanup.push(firstItemId, secondItemId)
+
+    const impl = new SyncPluggyPositionImpl(buildContainer())
+    await impl.saveConsentStatus(firstItemId, {
+      kind: 'ACTIVE',
+      consentId: sharedConsentId,
+      grantedAt: new Date('2026-01-01T00:00:00.000Z'),
+      expiresAt: new Date('2027-01-01T00:00:00.000Z'),
+      revokedAt: undefined,
+      products: ['ACCOUNTS'],
+      openFinancePermissionsGranted: ['ACCOUNTS_READ'],
+      raw: { id: sharedConsentId, itemId: firstItemId },
+    })
+
+    await impl.saveConsentStatus(secondItemId, {
+      kind: 'ACTIVE',
+      consentId: sharedConsentId,
+      grantedAt: new Date('2026-01-02T00:00:00.000Z'),
+      expiresAt: new Date('2027-01-02T00:00:00.000Z'),
+      revokedAt: undefined,
+      products: ['INVESTMENTS'],
+      openFinancePermissionsGranted: ['INVESTMENTS_READ'],
+      raw: { id: sharedConsentId, itemId: secondItemId },
+    })
+
+    const firstRow = await consentModel.findOne({ where: { item_id: firstItemId } })
+    const secondRow = await consentModel.findOne({ where: { item_id: secondItemId } })
+
+    expect(firstRow?.get('consent_id')).toBe(sharedConsentId)
+    expect(secondRow?.get('consent_id')).toBe(sharedConsentId)
+    expect(await consentRawModel.count({ where: { item_id: firstItemId } })).toBe(1)
+    expect(await consentRawModel.count({ where: { item_id: secondItemId } })).toBe(1)
+  })
+
   it('falha ao gravar o log bruto desfaz o consentimento da mesma chamada', async () => {
     const itemId = randomUUID()
     itemIdsToCleanup.push(itemId)
@@ -597,6 +611,52 @@ describe('SyncPluggyPositionImpl.saveConsentStatus', () => {
 
     expect(await consentModel.count({ where: { item_id: itemId } })).toBe(0)
     expect(await consentRawModel.count({ where: { item_id: itemId } })).toBe(0)
+  })
+
+  it('falha ao gravar o log bruto durante atualização reverte o update do consentimento existente', async () => {
+    const itemId = randomUUID()
+    const initialConsentId = randomUUID()
+    const initialRevokedAt = new Date('2026-01-15T00:00:00.000Z')
+    itemIdsToCleanup.push(itemId)
+
+    const setupImpl = new SyncPluggyPositionImpl(buildContainer())
+    await setupImpl.saveConsentStatus(itemId, {
+      kind: 'REVOKED',
+      consentId: initialConsentId,
+      grantedAt: new Date('2026-01-01T00:00:00.000Z'),
+      expiresAt: undefined,
+      revokedAt: initialRevokedAt,
+      products: ['ACCOUNTS'],
+      openFinancePermissionsGranted: ['ACCOUNTS_READ'],
+      raw: { id: initialConsentId },
+    })
+
+    const failingUpdateImpl = new SyncPluggyPositionImpl(
+      buildContainer({
+        save: async () => {
+          throw new ApplicationError('PLUGGY_CONSENT_RAW_WRITE_FAILED', { itemId })
+        },
+      }),
+    )
+
+    const nextConsentId = randomUUID()
+    await expect(
+      failingUpdateImpl.saveConsentStatus(itemId, {
+        kind: 'ACTIVE',
+        consentId: nextConsentId,
+        grantedAt: new Date('2026-02-01T00:00:00.000Z'),
+        expiresAt: new Date('2027-02-01T00:00:00.000Z'),
+        revokedAt: undefined,
+        products: ['INVESTMENTS'],
+        openFinancePermissionsGranted: ['INVESTMENTS_READ'],
+        raw: { id: nextConsentId },
+      }),
+    ).rejects.toBeInstanceOf(ApplicationError)
+
+    const row = await consentModel.findOne({ where: { item_id: itemId } })
+    expect(row?.get('consent_id')).toBe(initialConsentId)
+    expect(row?.get('revoked_at')).toEqual(initialRevokedAt)
+    expect(await consentRawModel.count({ where: { item_id: itemId } })).toBe(1)
   })
 })
 

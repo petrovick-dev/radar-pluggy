@@ -24,6 +24,10 @@ item, inclusive revogados) permanece disponível na tabela de log de payload bru
   concedido depois
 - **THEN** a linha existente é atualizada para refletir o consentimento novo, sem criar uma segunda linha
 
+#### Scenario: Dois itens distintos compartilham o mesmo consentId
+- **WHEN** a Pluggy devolve o mesmo `consentId` para dois `itemId` distintos
+- **THEN** ambos os itens persistem linhas independentes em `radar_pluggy_consents` identificadas por seu próprio `itemId`, sem conflito de unicidade em `consentId`
+
 ### Requirement: Escopo autorizado é capturado, não só o prazo
 Além de `expiresAt` e `revokedAt`, todo consentimento MUST persistir `products` e
 `openFinancePermissionsGranted` exatamente como a Pluggy devolveu — são o que diz quais dados o titular
