@@ -87,6 +87,13 @@ for (const investment of await client.fetchInvestments(itemId)) {
 
 O teste que define a fatia: **dia sem movimento ⇒ zero chamadas de transação.**
 
+> **Exceção explícita (ADR seção 40 / spec `2026-12-06-0648-agendamento-transacoes-investimento`):**
+> Leituras periódicas `GET` na fronteira A (base já coletada pela Pluggy, sem chamar `PATCH /items`) podem
+> ser habilitadas via `pluggy.investmentSync.enabled` (desligado por padrão) usando `scheduled-investment-sync.ts`
+> e a tabela `radar_pluggy_investment_transaction_schedules` para descoberta por `itemId` e coleta
+> insert-only de transações por ativo. A otimização futura por `source_updated_at` / v2 preserva o objetivo
+> original desta regra.
+
 ## 7. Proibido cron ou job periódico chamando `PATCH /items` (D9)
 
 A sincronização automática é da Pluggy (auto-sync diário do plano gratuito), não sua. Fazer à mão o que o

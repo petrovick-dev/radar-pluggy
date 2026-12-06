@@ -13,6 +13,13 @@
     "webhookUrl": "https://pluggy-connector.example.com/webhooks/pluggy",
     "itemId": "00000000-0000-0000-0000-000000000000",
     "credentialEncryptionKey": "INFORME_AQUI_CHAVE_BASE64_32_BYTES",
-    "webhookSigningSecrets": {}
+    "webhookSigningSecrets": {},
+    "investmentSync": {
+      "enabled": false,
+      "discoveryIntervalMs": 300000,
+      "transactionsIntervalMs": 60000,
+      "transactionsBatchSize": 10,
+      "scheduleDelayMs": 180000
+    }
   }
 }

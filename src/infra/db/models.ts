@@ -12,6 +12,7 @@ import { definePluggyLoanSnapshotModel } from './models/pluggy-loan-snapshot-mod
 import { definePluggyAccountModel } from './models/pluggy-account-model.js'
 import { definePluggyAccountTransactionModel } from './models/pluggy-account-transaction-model.js'
 import { definePluggyInvestmentTransactionModel } from './models/pluggy-investment-transaction-model.js'
+import { definePluggyInvestmentTransactionScheduleModel } from './models/pluggy-investment-transaction-schedule-model.js'
 import { definePluggyHistoryCoverageModel } from './models/pluggy-history-coverage-model.js'
 import { definePluggySyncProgressModel } from './models/pluggy-sync-progress-model.js'
 import { definePluggyWebhookEventModel } from './models/pluggy-webhook-event-model.js'
@@ -46,6 +47,7 @@ export type ModelMap = {
   pluggyAccount: ReturnType<typeof definePluggyAccountModel>
   pluggyAccountTransaction: ReturnType<typeof definePluggyAccountTransactionModel>
   pluggyInvestmentTransaction: ReturnType<typeof definePluggyInvestmentTransactionModel>
+  pluggyInvestmentTransactionSchedule: ReturnType<typeof definePluggyInvestmentTransactionScheduleModel>
   pluggyHistoryCoverage: ReturnType<typeof definePluggyHistoryCoverageModel>
   pluggySyncProgress: ReturnType<typeof definePluggySyncProgressModel>
   pluggyWebhookEvent: ReturnType<typeof definePluggyWebhookEventModel>
@@ -93,6 +95,7 @@ export function loadModels(config: DatabaseConnectionConfig): DB {
       pluggyAccount: definePluggyAccountModel(main),
       pluggyAccountTransaction: definePluggyAccountTransactionModel(main),
       pluggyInvestmentTransaction: definePluggyInvestmentTransactionModel(main),
+      pluggyInvestmentTransactionSchedule: definePluggyInvestmentTransactionScheduleModel(main),
       pluggyHistoryCoverage: definePluggyHistoryCoverageModel(main),
       pluggySyncProgress: definePluggySyncProgressModel(main),
       pluggyWebhookEvent: definePluggyWebhookEventModel(main),

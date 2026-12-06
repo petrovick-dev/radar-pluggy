@@ -88,7 +88,8 @@ src/
 │   │       └── tee-log-writer.ts          # Escreve em todos os destinos — stdout + OpenSearch,
 │   │                                      # como o `TeeWriteStream` do `oplab-radar-api`
 │   └── worker/
-│       └── webhook-drainer.ts    # Ver seção 4 — não é poller/cron, é reativo ao webhook + boot
+│       ├── webhook-drainer.ts          # Ver seção 4 — não é poller/cron, é reativo ao webhook + boot
+│       └── scheduled-investment-sync.ts # Exceção explícita (ADR §40): agendamento periódico GET (flag desligada por padrão)
 └── shared/                # Fronteira Decimal, ApplicationError/ERROR_TYPE
 tests/                     # Espelha src/ — mesma árvore, mesmo nome de arquivo com sufixo de teste
 ├── support/                # Única exceção ao espelho: builder/fixture reusado por mais de uma
@@ -110,9 +111,7 @@ continua `adapters/repositories/` (papel inalterado) — só o sufixo de arquivo
 Nenhuma pasta `adapters/controllers` no sentido de API pública: rota fica em `adapters/handlers`, bootstrap do
 Express em `infra/http/`. Além do webhook e do healthcheck, este serviço também expõe o cadastro de credencial
 Pluggy (`configuracao-credenciais-pluggy`, design.md D7) — o `oplab-radar-front` fala direto com este serviço
-para isso, sem passar pelo `oplab-radar-api`. Nenhuma pasta de poller/cron: não existe agendador próprio (ver
-seção 4) — `infra/worker/webhook-drainer.ts` não é isso: não tem timer, só reage a webhook recebido e à
-recuperação no boot.
+para isso, sem passar pelo `oplab-radar-api`. Não existe pasta `infra/poller`. A sincronização principal continua reativa ao webhook, com uma única exceção explícita documentada na seção 4 (`scheduled-investment-sync.ts` em `infra/worker/`).
 
 `infra/` não tem arquivo solto: cada peça mora numa subpasta com um papel (decisão explícita do usuário,
 mesma disciplina de zero-arquivo-solto que o `oplab-radar-api` já aplica em `src/infra/`). Pasta nova aqui
@@ -536,8 +535,7 @@ um evento, a aceitação segue esta sequência:
 4. Enfileira por `eventId` em `radar_pluggy_webhook_events` e processa (`GET /items/{id}`, `GET /investments`,
    marca d'água) usando a credencial daquela pessoa.
 
-Não existe agendador/cron neste serviço (nem pasta `infra/poller`) — a sincronização é inteiramente
-reativa ao webhook.
+A sincronização principal é reativa ao webhook, com exceção explícita registrada (conforme ADR seção 40 e spec `2026-12-06-0648-agendamento-transacoes-investimento`): `infra/worker/scheduled-investment-sync.ts` executa dois loops `GET` controlados por flag (`pluggy.investmentSync.enabled`, desligada por padrão) e coordenados por tabela (`radar_pluggy_investment_transaction_schedules`). A proibição de `PATCH /items` em batch continua absoluta.
 
 ## Skill irmã
 

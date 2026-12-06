@@ -9,6 +9,8 @@ import { RegisterPluggyCredentialInteractor } from '../../../src/interactors/plu
 import { CheckPluggyCredentialInteractor } from '../../../src/interactors/pluggy-credential/check/check-pluggy-credential.interactor.js'
 import { CheckHealthInteractor } from '../../../src/interactors/health/check/check-health.interactor.js'
 import { AcceptPluggyWebhookInteractor } from '../../../src/interactors/pluggy-webhook/accept/accept-pluggy-webhook.interactor.js'
+import { DiscoverPluggyInvestmentScheduleInteractor } from '../../../src/interactors/pluggy-investment-schedule/discover/discover-pluggy-investment-schedule.interactor.js'
+import { SyncPluggyInvestmentTransactionInteractor } from '../../../src/interactors/pluggy-investment-transaction/sync/sync-pluggy-investment-transaction.interactor.js'
 import { PluggyWebhookDeliveryRawRep } from '../../../src/adapters/repositories/pluggy-webhook-delivery-raw.rep.js'
 import { PersonRep } from '../../../src/adapters/repositories/person.rep.js'
 import { testAppConfig } from '../../support/test-app-config.js'
@@ -102,6 +104,17 @@ describe('container do processo', () => {
 
     expect(scope.resolve('acceptPluggyWebhookInteractor')).toBeInstanceOf(AcceptPluggyWebhookInteractor)
     expect(scope.resolve('pluggyWebhookDeliveryRawRep')).toBeInstanceOf(PluggyWebhookDeliveryRawRep)
+  })
+
+  it('resolve os novos interactors de agendamento de ativos e transações em escopos reais', () => {
+    const scope = createScope(container, 'test-request-id')
+
+    expect(scope.resolve('discoverPluggyInvestmentScheduleInteractor')).toBeInstanceOf(
+      DiscoverPluggyInvestmentScheduleInteractor,
+    )
+    expect(scope.resolve('syncPluggyInvestmentTransactionInteractor')).toBeInstanceOf(
+      SyncPluggyInvestmentTransactionInteractor,
+    )
   })
 
   it('resolve o repositório de pessoa, que o middleware de autenticação tira do escopo', () => {

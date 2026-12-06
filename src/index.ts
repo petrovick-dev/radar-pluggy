@@ -1,6 +1,10 @@
 import { createHttpServer } from './infra/http/http-server.js'
 import { setupContainer } from './infra/bootstrap/register.js'
 import { drainPluggyWebhookEvents } from './infra/worker/webhook-drainer.js'
+import {
+  startScheduledInvestmentSync,
+  type ScheduledInvestmentSyncHandle,
+} from './infra/worker/scheduled-investment-sync.js'
 import { loadConfig } from './infra/config/config.js'
 
 // Composition root do processo — primeiro entrypoint real deste serviço. Migration roda como
@@ -21,6 +25,8 @@ const app = createHttpServer({
   container,
 })
 
+let scheduledInvestmentSync: ScheduledInvestmentSyncHandle | undefined
+
 const server = app.listen(config.port, () => {
   logger.info(`pluggy-connector ouvindo na porta ${config.port}`)
 
@@ -36,13 +42,17 @@ const server = app.listen(config.port, () => {
     .catch((error: unknown) => {
       logger.error('falha ao drenar eventos pendentes no boot', { err: error })
     })
+
+  if (config.investmentSync.enabled) {
+    scheduledInvestmentSync = startScheduledInvestmentSync(container, config.investmentSync)
+    logger.info('agendamento periódico de descoberta e transações de investimento iniciado', config.investmentSync)
+  }
 })
 
-// Encerramento gracioso: para de aceitar conexão nova e espera a requisição em voo responder
-// antes de sair — sem timeout de força, a exemplo do `oplab-radar-api`. A drenagem de webhook
-// disparada em background (`drainInBackground`, depois de cada 2xx) não é esperada aqui de
-// propósito: é desenhada para ser interrompida e retomada (lease com expiração, tasks.md 7.2) —
-// morrer no meio devolve o evento à fila no boot seguinte, não perde nem duplica trabalho.
+// Encerramento gracioso: para de aceitar conexão nova, interrompe os workers periódicos entre
+// passos (aguardando até 5 s por ciclos em voo) e espera a requisição HTTP em voo responder antes
+// de fechar o logger e sair.
+const WORKER_STOP_TIMEOUT_MS = 5000
 let shuttingDown = false
 function shutdown(signal: NodeJS.Signals): void {
   if (shuttingDown) {
@@ -55,8 +65,17 @@ function shutdown(signal: NodeJS.Signals): void {
     if (err) {
       logger.error('falha ao encerrar o servidor HTTP', { err })
     }
+    const stopWorkers = scheduledInvestmentSync
+      ? Promise.race([
+          scheduledInvestmentSync.stop(),
+          new Promise<void>((resolve) => setTimeout(resolve, WORKER_STOP_TIMEOUT_MS)),
+        ])
+      : Promise.resolve()
+
     // Envia o que ainda está no buffer do OpenSearch (quando ligado) antes de sair.
-    void container.resolve('logWriter').close().finally(() => process.exit(err ? 1 : 0))
+    void stopWorkers
+      .then(() => container.resolve('logWriter').close())
+      .finally(() => process.exit(err ? 1 : 0))
   })
 }
 

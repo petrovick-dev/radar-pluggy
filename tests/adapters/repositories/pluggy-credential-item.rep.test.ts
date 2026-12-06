@@ -6,15 +6,21 @@ import { PluggyCredentialRep } from '../../../src/adapters/repositories/pluggy-c
 import { PluggyCredentialItemRep } from '../../../src/adapters/repositories/pluggy-credential-item.rep.js'
 import { createDatabaseConnection } from '../../../src/infra/db/database.js'
 import { testDatabaseConfig } from '../../support/test-database-config.js'
+import { DB_NAMES } from '../../../src/infra/db/models.js'
+
 import type { AppContainer } from '../../../src/infra/bootstrap/register.js'
 
 describe('PluggyCredentialItemRep', () => {
   const sequelize = createDatabaseConnection(testDatabaseConfig())
   const credentialModel = definePluggyCredentialModel(sequelize)
   const credentialItemModel = definePluggyCredentialItemModel(sequelize)
+  let currentTx: import('sequelize').Transaction | null = null
   const params = {
-    db: { models: { pluggyCredential: credentialModel, pluggyCredentialItem: credentialItemModel } },
-    getTransaction: () => null,
+    db: {
+      connections: { [DB_NAMES.MAIN]: sequelize },
+      models: { pluggyCredential: credentialModel, pluggyCredentialItem: credentialItemModel },
+    },
+    getTransaction: () => currentTx,
     credentialEncryptionKey: randomBytes(32).toString('base64'),
   } as unknown as AppContainer
   const credentialRep = new PluggyCredentialRep(params)
@@ -128,5 +134,32 @@ describe('PluggyCredentialItemRep', () => {
 
     await credentialItemRep.linkItem(firstCredential.requireId(), itemId)
     await expect(credentialItemRep.linkItem(secondCredential.requireId(), itemId)).rejects.toThrow()
+  })
+
+  it('findAllActiveItemIds retorna apenas vínculos ativos e lockActiveByItemId valida sob transação', async () => {
+    const clientId = randomUUID()
+    const activeItemId = randomUUID()
+    const inactiveItemId = randomUUID()
+    clientIdsToCleanup.push(clientId)
+    itemIdsToCleanup.push(activeItemId, inactiveItemId)
+
+    const credential = await credentialRep.create({ personId: 1, clientId, clientSecret: 'segredo' })
+    await credentialItemRep.linkItem(credential.requireId(), activeItemId)
+    await credentialItemRep.linkItem(credential.requireId(), inactiveItemId)
+    await credentialItemRep.markInactive(inactiveItemId, new Date())
+
+    const allActive = await credentialItemRep.findAllActiveItemIds()
+    expect(allActive).toContain(activeItemId)
+    expect(allActive).not.toContain(inactiveItemId)
+
+    currentTx = await sequelize.transaction()
+    try {
+      expect(await credentialItemRep.lockActiveByItemId(activeItemId)).toBe(true)
+      expect(await credentialItemRep.lockActiveByItemId(inactiveItemId)).toBe(false)
+      expect(await credentialItemRep.lockActiveByItemId(randomUUID())).toBe(false)
+    } finally {
+      await currentTx.rollback()
+      currentTx = null
+    }
   })
 })

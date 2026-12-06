@@ -116,5 +116,9 @@ describe('PluggyItemIngestionLeaseRep', () => {
 
     // Quem detém agora (currentToken) ainda consegue renovar — não foi liberado por engano.
     expect(await repository.renew(itemId, currentToken ?? -1, TTL_MS)).toBe(true)
+    expect(await repository.isHeld(itemId)).toBe(true)
+
+    await repository.release(itemId, currentToken ?? -1)
+    expect(await repository.isHeld(itemId, new Date(Date.now() + 10))).toBe(false)
   })
 })

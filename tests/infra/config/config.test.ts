@@ -31,6 +31,13 @@ describe('loadConfig', () => {
       webhookUrl: 'https://pluggy-connector.test/webhooks/pluggy',
       webhookSigningSecrets: {},
       credentialEncryptionKey: env.PLUGGY_CREDENTIAL_ENCRYPTION_KEY,
+      investmentSync: {
+        enabled: false,
+        discoveryIntervalMs: 300_000,
+        transactionsIntervalMs: 60_000,
+        transactionsBatchSize: 10,
+        scheduleDelayMs: 180_000,
+      },
       database: {
         host: '127.0.0.1',
         port: 3306,
@@ -416,5 +423,49 @@ describe('loadConfig', () => {
       },
     })
     expect(reasonOf(() => loadConfig(withPlaceholder))).toMatch(/contains placeholder/)
+  })
+
+  it('lê pluggy.investmentSync quando configurado e recusa valores inválidos', () => {
+    const valid = validEnv()
+    valid.CONFIG = JSON.stringify({
+      http: { port: 3003, jwtSecret: 'segredo-real' },
+      pluggy: {
+        webhookUrl: 'https://pluggy.prod/webhooks/pluggy',
+        investmentSync: {
+          enabled: true,
+          discoveryIntervalMs: 120_000,
+          transactionsIntervalMs: 30_000,
+          transactionsBatchSize: 5,
+          scheduleDelayMs: 240_000,
+        },
+      },
+    })
+    expect(loadConfig(valid).investmentSync).toEqual({
+      enabled: true,
+      discoveryIntervalMs: 120_000,
+      transactionsIntervalMs: 30_000,
+      transactionsBatchSize: 5,
+      scheduleDelayMs: 240_000,
+    })
+
+    const invalidBatch = validEnv()
+    invalidBatch.CONFIG = JSON.stringify({
+      http: { port: 3003, jwtSecret: 'segredo-real' },
+      pluggy: {
+        webhookUrl: 'https://pluggy.prod/webhooks/pluggy',
+        investmentSync: { enabled: true, transactionsBatchSize: 0 },
+      },
+    })
+    expect(reasonOf(() => loadConfig(invalidBatch))).toMatch(/transactionsBatchSize/)
+
+    const invalidEnabled = validEnv()
+    invalidEnabled.CONFIG = JSON.stringify({
+      http: { port: 3003, jwtSecret: 'segredo-real' },
+      pluggy: {
+        webhookUrl: 'https://pluggy.prod/webhooks/pluggy',
+        investmentSync: { enabled: 'sim' },
+      },
+    })
+    expect(reasonOf(() => loadConfig(invalidEnabled))).toMatch(/enabled/)
   })
 })

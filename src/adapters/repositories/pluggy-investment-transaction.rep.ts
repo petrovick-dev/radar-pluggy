@@ -48,39 +48,7 @@ export class PluggyInvestmentTransactionRep {
 
   // Upsert por (item_id, investment_id, transaction_id)
   async save(input: SavePluggyInvestmentTransactionInput): Promise<PluggyInvestmentTransaction> {
-    const draft = PluggyInvestmentTransaction.create({
-      itemId: input.itemId,
-      investmentId: input.investmentId,
-      transactionId: input.transactionId,
-      type: input.type,
-      date: input.date,
-      ...withDefined({
-        movementType: input.movementType,
-        quantity: input.quantity,
-        value: input.value,
-        amount: input.amount,
-        netAmount: input.netAmount,
-        priceFactor: input.priceFactor,
-        indexerPercentage: input.indexerPercentage,
-        agreedRate: input.agreedRate,
-        tradeDate: input.tradeDate,
-        description: input.description,
-        brokerageNumber: input.brokerageNumber,
-        serviceTax: input.serviceTax,
-        brokerageFee: input.brokerageFee,
-        incomeTax: input.incomeTax,
-        tradingAssetsNoticeFee: input.tradingAssetsNoticeFee,
-        maintenanceFee: input.maintenanceFee,
-        settlementFee: input.settlementFee,
-        clearingFee: input.clearingFee,
-        stockExchangeFee: input.stockExchangeFee,
-        custodyFee: input.custodyFee,
-        operatingFee: input.operatingFee,
-        other: input.other,
-        iof: input.iof,
-        iofProvision: input.iofProvision,
-      }),
-    })
+    const draft = buildDraft(input)
     const now = new Date()
 
     const [row, created] = await this.model.findOrCreate({
@@ -98,6 +66,36 @@ export class PluggyInvestmentTransactionRep {
     }
 
     return draft
+  }
+
+  // Variante insert-only para o worker agendado: grava apenas transações novas, sem sobrescrever
+  // registros já existentes (preservando eventuais correções feitas por `LoadPluggyHistory`).
+  async insertIfMissing(
+    input: SavePluggyInvestmentTransactionInput,
+  ): Promise<{ transaction: PluggyInvestmentTransaction; created: boolean }> {
+    const draft = buildDraft(input)
+    const now = new Date()
+
+    const [, created] = await this.model.findOrCreate({
+      where: {
+        item_id: draft.getItemId(),
+        investment_id: draft.getInvestmentId(),
+        transaction_id: draft.getTransactionId(),
+      },
+      defaults: toRow(draft, now),
+      ...this.transactionOptions(),
+    })
+
+    return { transaction: draft, created }
+  }
+
+  async existsForInvestment(itemId: string, investmentId: string): Promise<boolean> {
+    const row = await this.model.findOne({
+      attributes: ['id'],
+      where: { item_id: itemId, investment_id: investmentId },
+      ...this.transactionOptions(),
+    })
+    return row !== null
   }
 
   async saveMany(inputs: SavePluggyInvestmentTransactionInput[]): Promise<PluggyInvestmentTransaction[]> {
@@ -121,6 +119,42 @@ export class PluggyInvestmentTransactionRep {
     const transaction = this.getTransaction(DB_NAMES.MAIN)
     return transaction ? { transaction } : {}
   }
+}
+
+function buildDraft(input: SavePluggyInvestmentTransactionInput): PluggyInvestmentTransaction {
+  return PluggyInvestmentTransaction.create({
+    itemId: input.itemId,
+    investmentId: input.investmentId,
+    transactionId: input.transactionId,
+    type: input.type,
+    date: input.date,
+    ...withDefined({
+      movementType: input.movementType,
+      quantity: input.quantity,
+      value: input.value,
+      amount: input.amount,
+      netAmount: input.netAmount,
+      priceFactor: input.priceFactor,
+      indexerPercentage: input.indexerPercentage,
+      agreedRate: input.agreedRate,
+      tradeDate: input.tradeDate,
+      description: input.description,
+      brokerageNumber: input.brokerageNumber,
+      serviceTax: input.serviceTax,
+      brokerageFee: input.brokerageFee,
+      incomeTax: input.incomeTax,
+      tradingAssetsNoticeFee: input.tradingAssetsNoticeFee,
+      maintenanceFee: input.maintenanceFee,
+      settlementFee: input.settlementFee,
+      clearingFee: input.clearingFee,
+      stockExchangeFee: input.stockExchangeFee,
+      custodyFee: input.custodyFee,
+      operatingFee: input.operatingFee,
+      other: input.other,
+      iof: input.iof,
+      iofProvision: input.iofProvision,
+    }),
+  })
 }
 
 function toRow(tx: PluggyInvestmentTransaction, now: Date): PluggyInvestmentTransactionRow {

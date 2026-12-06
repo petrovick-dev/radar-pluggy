@@ -81,4 +81,25 @@ export class PluggyConsentRep {
       throw err
     }
   }
+
+  async findByItemId(itemId: string): Promise<PluggyConsent | undefined> {
+    const transaction = this.getTransaction(DB_NAMES.MAIN)
+    const row = await this.model.findOne({
+      where: { item_id: itemId },
+      ...(transaction ? { transaction } : {}),
+    })
+    if (!row) {
+      return undefined
+    }
+    const data = row.get({ plain: true })
+    return PluggyConsent.reconstitute({
+      consentId: data.consent_id,
+      itemId: data.item_id,
+      grantedAt: data.granted_at,
+      expiresAt: data.expires_at ?? undefined,
+      revokedAt: data.revoked_at ?? undefined,
+      products: data.products ?? undefined,
+      openFinancePermissionsGranted: data.open_finance_permissions_granted ?? undefined,
+    })
+  }
 }
