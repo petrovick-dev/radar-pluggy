@@ -1,7 +1,8 @@
 import { DataTypes, Model, type Sequelize } from 'sequelize'
 
-// Espelha, coluna a coluna, migrations/20260904190000-criar-pluggy-connector-consents.cjs — ver teste
-// de contrato em tests/infra/db/models/pluggy-consent-model.contract.test.ts.
+// Espelha, coluna a coluna, migrations/20260904190000-criar-pluggy-connector-consents.cjs e
+// 20261206180000-remover-unique-consent-id-radar-pluggy-consents.cjs — ver teste de contrato em
+// tests/infra/db/models/pluggy-consent-model.contract.test.ts.
 export interface PluggyConsentRow {
   id: number
   item_id: string
@@ -21,7 +22,7 @@ export function definePluggyConsentModel(sequelize: Sequelize) {
     {
       id: { type: DataTypes.BIGINT.UNSIGNED, allowNull: false, autoIncrement: true, primaryKey: true },
       item_id: { type: DataTypes.STRING(36), allowNull: false, unique: true },
-      consent_id: { type: DataTypes.STRING(36), allowNull: false, unique: true },
+      consent_id: { type: DataTypes.STRING(36), allowNull: false },
       granted_at: { type: DataTypes.DATE(3), allowNull: false },
       expires_at: { type: DataTypes.DATE(3), allowNull: true },
       revoked_at: { type: DataTypes.DATE(3), allowNull: true },
