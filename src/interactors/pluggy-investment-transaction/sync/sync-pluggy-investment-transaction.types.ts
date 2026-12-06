@@ -51,10 +51,6 @@ export interface TransactionPageData {
   totalPages: number
 }
 
-export type EmptySourceEvaluation =
-  | { kind: 'VALID_EMPTY' }
-  | { kind: 'RECONNECT_REQUIRED' | 'SOURCE_UNAVAILABLE' | 'INCONCLUSIVE'; errorType: string }
-
 export interface SyncPluggyInvestmentTransactionGateway extends DefaultGateway {
   claimNextDueSchedule(options: {
     preferNew: boolean
@@ -85,12 +81,6 @@ export interface SyncPluggyInvestmentTransactionGateway extends DefaultGateway {
     scheduleDelayMs: number
     transactions: TransactionPageItem[]
   }): Promise<{ newTransactionsCreated: number; itemActive: boolean }>
-
-  evaluateEmptySource(
-    itemId: string,
-    investmentId: string,
-    hasLastSyncedAt: boolean,
-  ): Promise<EmptySourceEvaluation>
 
   completeEmptySchedule(input: {
     scheduleId: number

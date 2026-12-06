@@ -80,7 +80,6 @@ function baseGateway(
       newTransactionsCreated: transactions.length,
       itemActive: true,
     }),
-    evaluateEmptySource: async () => ({ kind: 'VALID_EMPTY' }),
     completeEmptySchedule: async () => ({ itemActive: true }),
     failSchedule: async () => {},
     ...overrides,
@@ -127,47 +126,45 @@ describe('SyncPluggyInvestmentTransactionInteractor', () => {
     expect(claimedOrder).toEqual([1, 2, 10, 11])
   })
 
-  it('trata resposta vazia distinguindo VALID_EMPTY, RECONNECT_REQUIRED e INCONCLUSIVE', async () => {
+  it('conclui página 1 vazia (total 0) sempre como DONE, inclusive quando hasLastSyncedAt já está preenchido', async () => {
     const failSpy = vi.fn(async () => {})
     const completeEmptySpy = vi.fn(async () => ({ itemActive: true }))
 
-    let queue = [claimed({ scheduleId: 1 })]
-    const gatewayValid = baseGateway({
+    let queue = [claimed({ scheduleId: 1, hasLastSyncedAt: false })]
+    const gatewayFirstRun = baseGateway({
       claimNextDueSchedule: async ({ excludeIds }) => queue.find((item) => !excludeIds.includes(item.scheduleId)),
       async *readTransactionPages() {
         yield page(1, 1, [], 0)
       },
-      evaluateEmptySource: async () => ({ kind: 'VALID_EMPTY' }),
       completeEmptySchedule: completeEmptySpy,
       failSchedule: failSpy,
     })
 
-    const outValid = await new SyncPluggyInvestmentTransactionInteractor({
-      syncPluggyInvestmentTransactionImpl: gatewayValid,
+    const outFirst = await new SyncPluggyInvestmentTransactionInteractor({
+      syncPluggyInvestmentTransactionImpl: gatewayFirstRun,
     } as unknown as AppContainer).execute({ batchSize: 1, scheduleDelayMs: 180_000 })
 
-    expect(outValid.data?.schedulesProcessed).toBe(1)
-    expect(completeEmptySpy).toHaveBeenCalledTimes(1)
-    expect(failSpy).not.toHaveBeenCalled()
+    expect(outFirst.data?.schedulesProcessed).toBe(1)
+    expect(outFirst.data?.schedulesFailed).toBe(0)
 
     queue = [claimed({ scheduleId: 2, hasLastSyncedAt: true })]
-    const gatewayExpired = baseGateway({
+    const gatewaySecondRun = baseGateway({
       claimNextDueSchedule: async ({ excludeIds }) => queue.find((item) => !excludeIds.includes(item.scheduleId)),
       async *readTransactionPages() {
         yield page(1, 1, [], 0)
       },
-      evaluateEmptySource: async () => ({ kind: 'RECONNECT_REQUIRED', errorType: 'PLUGGY_CONSENT_EXPIRED' }),
+      completeEmptySchedule: completeEmptySpy,
       failSchedule: failSpy,
     })
 
-    const outExpired = await new SyncPluggyInvestmentTransactionInteractor({
-      syncPluggyInvestmentTransactionImpl: gatewayExpired,
+    const outSecond = await new SyncPluggyInvestmentTransactionInteractor({
+      syncPluggyInvestmentTransactionImpl: gatewaySecondRun,
     } as unknown as AppContainer).execute({ batchSize: 1, scheduleDelayMs: 180_000 })
 
-    expect(outExpired.data?.schedulesFailed).toBe(1)
-    expect(failSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ scheduleId: 2, errorSummary: 'PLUGGY_CONSENT_EXPIRED', resetPage: false }),
-    )
+    expect(outSecond.data?.schedulesProcessed).toBe(1)
+    expect(outSecond.data?.schedulesFailed).toBe(0)
+    expect(completeEmptySpy).toHaveBeenCalledTimes(2)
+    expect(failSpy).not.toHaveBeenCalled()
   })
 
   it('formata pluggyCode 429 em last_error preservando next_page, e reseta paginação quando startPage > totalPages', async () => {
