@@ -121,14 +121,16 @@ describe('contrato: model factory de radar_pluggy_consents vs. migration real', 
 
       await consentUniqueMigration.up(proxyQueryInterface)
 
+      const item1 = randomUUID()
+      const item2 = randomUUID()
       const sharedConsentId = randomUUID()
       const now = new Date('2026-12-06T12:00:00.000Z')
       await queryInterface.sequelize.query(
         `INSERT INTO \`${tableName}\` (item_id, consent_id, granted_at, created_at, updated_at) VALUES (:item1, :consentId, :now, :now, :now), (:item2, :consentId, :now, :now, :now)`,
         {
           replacements: {
-            item1: randomUUID(),
-            item2: randomUUID(),
+            item1,
+            item2,
             consentId: sharedConsentId,
             now,
           },
@@ -145,9 +147,12 @@ describe('contrato: model factory de radar_pluggy_consents vs. migration real', 
       expect(isDuplicateKeyError(downError)).toBe(true)
 
       const [rows] = (await queryInterface.sequelize.query(
-        `SELECT COUNT(*) AS total FROM \`${tableName}\``,
-      )) as [Array<{ total: number }>, unknown]
-      expect(Number(rows[0]?.total)).toBe(2)
+        `SELECT item_id, consent_id FROM \`${tableName}\` ORDER BY id ASC`,
+      )) as [Array<{ item_id: string; consent_id: string }>, unknown]
+      expect(rows).toEqual([
+        { item_id: item1, consent_id: sharedConsentId },
+        { item_id: item2, consent_id: sharedConsentId },
+      ])
 
       const indexesAfterFailedDown = await listIndexes()
       expect(indexesAfterFailedDown.find((i) => i.name === 'idx_radar_pluggy_consents_consent_id')?.unique).toBe(false)

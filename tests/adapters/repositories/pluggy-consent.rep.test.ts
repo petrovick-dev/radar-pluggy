@@ -14,6 +14,7 @@ function deferred<T = void>() {
     resolve = res
     reject = rej
   })
+  promise.catch(() => {})
   return { promise, resolve, reject }
 }
 
@@ -182,7 +183,11 @@ describe('PluggyConsentRep.save', () => {
       const bothSawMissing = deferred()
       const tx1Inserted = deferred()
       const tx2ReachedCreate = deferred()
-
+      const abortBarriers = (err: unknown) => {
+        bothSawMissing.reject(err)
+        tx1Inserted.reject(err)
+        tx2ReachedCreate.reject(err)
+      }
       const origFindOne1 = m1.findOne.bind(m1)
       const origFindOne2 = m2.findOne.bind(m2)
       const origCreate1 = m1.create.bind(m1)
@@ -190,6 +195,7 @@ describe('PluggyConsentRep.save', () => {
 
       m1.findOne = (async (...args: Parameters<typeof m1.findOne>) => {
         const res = await origFindOne1(...args)
+        expect(res).toBeNull()
         findCount += 1
         if (findCount === 2) {
           bothSawMissing.resolve()
@@ -202,6 +208,7 @@ describe('PluggyConsentRep.save', () => {
         const res = await origFindOne2(...args)
         if (m2FirstFind) {
           m2FirstFind = false
+          expect(res).toBeNull()
           findCount += 1
           if (findCount === 2) {
             bothSawMissing.resolve()
@@ -232,6 +239,7 @@ describe('PluggyConsentRep.save', () => {
         products: undefined,
         openFinancePermissionsGranted: undefined,
       })
+      save1.catch(abortBarriers)
 
       const save2 = repo2.save({
         itemId,
@@ -242,18 +250,23 @@ describe('PluggyConsentRep.save', () => {
         products: ['INVESTMENTS'],
         openFinancePermissionsGranted: ['INVESTMENTS_READ'],
       })
+      save2.catch(abortBarriers)
 
-      await save1
-      await tx2ReachedCreate.promise
-      // Garante que o INSERT de tx2 entrou em espera de lock no InnoDB antes de tx1 liberar.
-      await new Promise((resolve) => setTimeout(resolve, 40))
+      try {
+        await save1
+        await Promise.race([tx2ReachedCreate.promise, save2])
 
-      await tx1.commit()
-      tx1 = undefined
+        await tx1.commit()
+        tx1 = undefined
 
-      await save2
-      await tx2.commit()
-      tx2 = undefined
+        await save2
+        await tx2.commit()
+        tx2 = undefined
+      } catch (err) {
+        abortBarriers(err)
+        await Promise.allSettled([save1, save2])
+        throw err
+      }
 
       const rows = await model.findAll({ where: { item_id: itemId } })
       expect(rows).toHaveLength(1)
@@ -310,7 +323,6 @@ describe('PluggyConsentRep.save', () => {
       const revocationCommitted = deferred()
 
       const origFindOrCreate = mRenewal.findOrCreate.bind(mRenewal)
-      const origUpdate = mRenewal.update.bind(mRenewal)
 
       mRenewal.findOrCreate = (async (...args: Parameters<typeof mRenewal.findOrCreate>) => {
         const result = await origFindOrCreate(...args)
@@ -318,13 +330,9 @@ describe('PluggyConsentRep.save', () => {
         expect(created).toBe(false)
         expect(row.get('revoked_at')).toBeNull()
         renewalReadActiveState.resolve()
+        await revocationCommitted.promise
         return result
       }) as typeof mRenewal.findOrCreate
-
-      mRenewal.update = (async (...args: Parameters<typeof mRenewal.update>) => {
-        await revocationCommitted.promise
-        return origUpdate(...args)
-      }) as typeof mRenewal.update
 
       const renewalPromise = renewalRepo.save({
         itemId,
@@ -335,25 +343,40 @@ describe('PluggyConsentRep.save', () => {
         products: ['ACCOUNTS', 'INVESTMENTS'],
         openFinancePermissionsGranted: ['ACCOUNTS_READ', 'INVESTMENTS_READ'],
       })
-
-      await renewalReadActiveState.promise
-
-      await revokeRepo.save({
-        itemId,
-        consentId: 'consent-v1',
-        grantedAt: new Date('2026-01-01T00:00:00.000Z'),
-        expiresAt: new Date('2027-01-01T00:00:00.000Z'),
-        revokedAt: new Date('2026-01-15T00:00:00.000Z'),
-        products: ['ACCOUNTS'],
-        openFinancePermissionsGranted: ['ACCOUNTS_READ'],
+      renewalPromise.catch((err) => {
+        renewalReadActiveState.reject(err)
       })
-      await txRevoke.commit()
-      txRevoke = undefined
 
-      revocationCommitted.resolve()
-      await renewalPromise
-      await txRenewal.commit()
-      txRenewal = undefined
+      try {
+        await renewalReadActiveState.promise
+
+        try {
+          await revokeRepo.save({
+            itemId,
+            consentId: 'consent-v1',
+            grantedAt: new Date('2026-01-01T00:00:00.000Z'),
+            expiresAt: new Date('2027-01-01T00:00:00.000Z'),
+            revokedAt: new Date('2026-01-15T00:00:00.000Z'),
+            products: ['ACCOUNTS'],
+            openFinancePermissionsGranted: ['ACCOUNTS_READ'],
+          })
+          await txRevoke.commit()
+          txRevoke = undefined
+          revocationCommitted.resolve()
+        } catch (err) {
+          revocationCommitted.reject(err)
+          throw err
+        }
+
+        await renewalPromise
+        await txRenewal.commit()
+        txRenewal = undefined
+      } catch (err) {
+        renewalReadActiveState.reject(err)
+        revocationCommitted.reject(err)
+        await renewalPromise.catch(() => {})
+        throw err
+      }
 
       const rows = await model.findAll({ where: { item_id: itemId } })
       expect(rows).toHaveLength(1)
