@@ -114,6 +114,11 @@ export default class SyncPluggyInvestmentTransactionImpl
           break
         }
         yield next.value
+        // Ao concluir a última página (ou detectar página além do total), encerra sem revalidar o
+        // lock: o chamador já transicionou o estado da agenda de RUNNING para DONE/PENDING.
+        if (next.value.page >= next.value.totalPages) {
+          break
+        }
       }
     } finally {
       await pages.return?.(undefined)
