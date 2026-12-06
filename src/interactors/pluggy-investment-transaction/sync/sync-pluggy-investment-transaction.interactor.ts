@@ -179,22 +179,6 @@ export class SyncPluggyInvestmentTransactionInteractor {
           }
 
           if (claimed.nextPage === 1 && page.page === 1 && page.total === 0 && page.results.length === 0) {
-            const evaluation = await this.gateway.evaluateEmptySource(
-              claimed.itemId,
-              claimed.investmentId,
-              claimed.hasLastSyncedAt,
-            )
-            if (evaluation.kind !== 'VALID_EMPTY') {
-              await this.tryFailSchedule(
-                claimed.scheduleId,
-                claimed.lockToken,
-                scheduleDelayMs,
-                evaluation.errorType,
-                false,
-              )
-              return { processed: 0, failed: 1, deactivated: 0, transactionsObserved, newTransactionsCreated, stopped: false }
-            }
-
             const completion = await this.gateway.completeEmptySchedule({
               scheduleId: claimed.scheduleId,
               itemId: claimed.itemId,
