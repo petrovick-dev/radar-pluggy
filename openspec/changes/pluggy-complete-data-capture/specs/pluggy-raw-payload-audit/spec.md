@@ -45,3 +45,19 @@ questão em aberto, resolvida fora desta capacidade.
 #### Scenario: Duas sincronizações sem mudança geram duas linhas
 - **WHEN** o mesmo investimento é sincronizado duas vezes sem nenhum campo diferente
 - **THEN** existem duas linhas no log de payload bruto para esse investimento, uma por sincronização
+
+### Requirement: Exceção explícita para sincronização periódica insert-only
+No fluxo agendado de alta frequência (`SCHEDULED_INVESTMENT_TRANSACTIONS_SYNC`, spec
+`2026-12-06-0648-agendamento-transacoes-investimento`), a persistência de transações de investimento é
+**insert-only**: apenas transações ainda não existentes na tabela principal são inseridas e gravadas no log
+bruto na mesma transação atômica (`created === true`), evitando duplicação recorrente do mesmo JSON sem
+alterar linhas já persistidas. Da mesma forma, a descoberta agendada (`SCHEDULED_INVESTMENTS_SYNC`) não
+escreve em `radar_pluggy_positions` nem em `radar_pluggy_position_raw`.
+
+#### Scenario: Releitura periódica de transação já existente não gera nova linha em raw
+- **WHEN** o worker agendado lê novamente uma transação de investimento já persistida
+- **THEN** a linha principal existente não é sobrescrita e nenhuma nova linha é inserida em `radar_pluggy_investment_transaction_raw`
+
+#### Scenario: Nova transação encontrada pelo worker agendado grava principal e raw juntos
+- **WHEN** o worker agendado descobre e insere uma nova transação de investimento
+- **THEN** a linha principal e sua entrada em `radar_pluggy_investment_transaction_raw` são inseridas na mesma transação atômica

@@ -86,19 +86,29 @@ export class PluggyInvestmentTransactionsGateway {
   }
 
   // Uma página por vez, entregue na hora — ver a nota em `pluggy-accounts.gateway.ts#fetchAccountPages`.
+  // `startPage` permite retomar paginações longas a partir de um checkpoint persistido.
   async *fetchTransactionPages(
     investmentId: string,
     client: PluggyConnectorClient,
+    startPage = 1,
   ): AsyncGenerator<PluggyInvestmentTransactionsPageDto> {
-    const firstPage = await this.fetchTransactionsPage(investmentId, client, 1)
-    yield firstPage
+    if (!Number.isInteger(startPage) || startPage < 1) {
+      throw new ApplicationError('PLUGGY_INVESTMENT_TRANSACTIONS_INVALID_PAGE', { investmentId, page: startPage })
+    }
 
-    for (let page = 2; page <= firstPage.totalPages; page++) {
+    const initialPage = await this.fetchTransactionsPage(investmentId, client, startPage)
+    yield initialPage
+
+    if (startPage > initialPage.totalPages) {
+      return
+    }
+
+    for (let page = startPage + 1; page <= initialPage.totalPages; page++) {
       const nextPage = await this.fetchTransactionsPage(investmentId, client, page)
-      if (nextPage.totalPages !== firstPage.totalPages) {
+      if (nextPage.totalPages !== initialPage.totalPages) {
         throw new ApplicationError('PLUGGY_INVESTMENT_TRANSACTIONS_TOTAL_PAGES_CHANGED', {
           investmentId,
-          expectedTotalPages: firstPage.totalPages,
+          expectedTotalPages: initialPage.totalPages,
           receivedTotalPages: nextPage.totalPages,
         })
       }

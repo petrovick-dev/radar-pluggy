@@ -96,6 +96,13 @@ describe('POST /credentials → pré-carga → GET /credentials/status (ponta a 
       jwtSecret: JWT_SECRET,
       webhookUrl: 'https://example.com/webhooks/pluggy',
       credentialEncryptionKey: randomBytes(32).toString('base64'),
+      investmentSync: {
+        enabled: false,
+        discoveryIntervalMs: 300_000,
+        transactionsIntervalMs: 60_000,
+        transactionsBatchSize: 10,
+        scheduleDelayMs: 180_000,
+      },
       database: testDatabaseConfig(),
     }
     container = setupContainer(config)

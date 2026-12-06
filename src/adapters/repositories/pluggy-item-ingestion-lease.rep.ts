@@ -86,6 +86,15 @@ export class PluggyItemIngestionLeaseRep {
     return updated > 0
   }
 
+  async isHeld(itemId: string, now = new Date()): Promise<boolean> {
+    const row = await this.model.findOne({
+      attributes: ['id'],
+      where: { item_id: itemId, lease_until: { [Op.gt]: now } },
+      ...this.transactionOptions(),
+    })
+    return row !== null
+  }
+
   private transactionOptions(): { transaction?: NonNullable<ReturnType<GetTransaction>> } {
     const transaction = this.getTransaction(DB_NAMES.MAIN)
     return transaction ? { transaction } : {}

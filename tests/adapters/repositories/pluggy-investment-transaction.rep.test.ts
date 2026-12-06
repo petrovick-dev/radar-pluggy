@@ -112,4 +112,27 @@ describe('PluggyInvestmentTransactionRep', () => {
       repository.save({ ...baseInput('item-x', 'inv-x', ''), transactionId: '' }),
     ).rejects.toBeInstanceOf(ApplicationError)
   })
+
+  it('insertIfMissing grava transação nova, não sobrescreve existente e existsForInvestment reflete presença', async () => {
+    const itemId = randomUUID()
+    const invId = randomUUID()
+    const txId = randomUUID()
+    itemIdsToCleanup.push(itemId)
+
+    expect(await repository.existsForInvestment(itemId, invId)).toBe(false)
+
+    const first = await repository.insertIfMissing(baseInput(itemId, invId, txId))
+    expect(first.created).toBe(true)
+    expect(await repository.existsForInvestment(itemId, invId)).toBe(true)
+
+    const second = await repository.insertIfMissing({
+      ...baseInput(itemId, invId, txId),
+      description: 'Tentativa de sobrescrita',
+    })
+    expect(second.created).toBe(false)
+
+    const list = await repository.findByInvestmentId(invId)
+    expect(list).toHaveLength(1)
+    expect(list[0]?.getDescription()).toBe('Compra de Ações')
+  })
 })

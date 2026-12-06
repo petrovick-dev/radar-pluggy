@@ -41,6 +41,7 @@ function buildContainer(
     position?: unknown
     history?: unknown
     itemLeaseBusyFor?: Set<string>
+    leaseReleasedBeforeIsHeld?: boolean
     inactiveItemIds?: Set<string>
   } = {},
 ) {
@@ -72,6 +73,12 @@ function buildContainer(
       return fencingCounter
     },
     renew: async () => true,
+    isHeld: async (itemId: string) => {
+      if (outcomes.leaseReleasedBeforeIsHeld) {
+        return false
+      }
+      return busyFor.has(itemId)
+    },
     release: async (itemId: string) => {
       calls.itemLeaseReleased.push(itemId)
       return true
@@ -290,6 +297,18 @@ describe('drainPluggyWebhookEvents', () => {
     expect(calls.claimedExcluding[1]).toEqual([ITEM_ID])
     expect(processed).toBe(1)
     expect(calls.succeeded).toEqual([2])
+  })
+
+  it('se o lease for liberado durante releaseToPending, não adiciona o item em itemsBusyThisPass para permitir retomada imediata', async () => {
+    const { container, calls } = buildContainer([event(1, 'item/updated', ITEM_ID), undefined], {
+      itemLeaseBusyFor: new Set([ITEM_ID]),
+      leaseReleasedBeforeIsHeld: true,
+    })
+
+    await drainPluggyWebhookEvents(container, 'WEBHOOK')
+
+    expect(calls.released).toEqual([{ id: 1, errorSummary: 'PLUGGY_ITEM_INGESTION_IN_PROGRESS' }])
+    expect(calls.claimedExcluding[1]).toEqual([])
   })
 
   it('falha na posição não impede o histórico (D15), mas marca falha parcial e para a passada', async () => {

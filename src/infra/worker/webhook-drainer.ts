@@ -138,9 +138,13 @@ async function processClaimedEvent(
   const leaseRep = scope.resolve('pluggyItemIngestionLeaseRep')
   const fencingToken = await leaseRep.tryAcquire(itemId, trigger, INGESTION_LEASE_TTL_MS)
   if (fencingToken === undefined) {
-    itemsBusyThisPass.push(itemId)
     await events.releaseToPending(event.requireId(), 'PLUGGY_ITEM_INGESTION_IN_PROGRESS', leaseToken)
-    logger.info('Item já em ingestão por outro trigger, evento permanece pendente')
+    if (await leaseRep.isHeld(itemId)) {
+      itemsBusyThisPass.push(itemId)
+      logger.info('Item já em ingestão por outro trigger, evento permanece pendente')
+    } else {
+      logger.info('Lease do item liberado durante devolução à fila, evento elegível imediatamente')
+    }
     return 'busy'
   }
 

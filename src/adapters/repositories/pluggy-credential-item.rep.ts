@@ -1,4 +1,4 @@
-import type { Model, ModelStatic } from 'sequelize'
+import { QueryTypes, type Model, type ModelStatic, type Sequelize } from 'sequelize'
 import type { AppContainer, GetTransaction } from '../../infra/bootstrap/register.js'
 import { DB_NAMES } from '../../infra/db/models.js'
 import type { PluggyCredentialItemRow } from '../../infra/db/models/pluggy-credential-item-model.js'
@@ -27,10 +27,12 @@ export interface PluggyCredentialItemInfo {
 
 export class PluggyCredentialItemRep {
   private readonly model: ModelStatic<Model<PluggyCredentialItemRow>>
+  private readonly connection: Sequelize | undefined
   private readonly getTransaction: GetTransaction
 
   constructor(params: AppContainer) {
     this.model = params.db.models.pluggyCredentialItem
+    this.connection = params.db.connections?.[DB_NAMES.MAIN]
     this.getTransaction = params.getTransaction
   }
 
@@ -158,6 +160,36 @@ export class PluggyCredentialItemRep {
       ...(transaction ? { transaction } : {}),
     })
     return rows.map((row) => row.get().item_id)
+  }
+
+  async findAllActiveItemIds(): Promise<string[]> {
+    const transaction = this.getTransaction(DB_NAMES.MAIN)
+    const rows = await this.model.findAll({
+      attributes: ['item_id'],
+      where: { inactive_at: null },
+      order: [['id', 'ASC']],
+      ...(transaction ? { transaction } : {}),
+    })
+    return rows.map((row) => row.get().item_id)
+  }
+
+  // Deve ser chamado dentro de transação ativa para adquirir row lock no vínculo ativo antes do
+  // lock de agenda (ordem única de locks em READ COMMITTED).
+  async lockActiveByItemId(itemId: string): Promise<boolean> {
+    if (!this.connection) {
+      throw new Error(`conexão "${DB_NAMES.MAIN}" não registrada em db.connections`)
+    }
+    const transaction = this.getTransaction(DB_NAMES.MAIN)
+    const rows = await this.connection.query<{ id: number; inactive_at: Date | null }>(
+      'SELECT id, inactive_at FROM radar_pluggy_credential_items WHERE item_id = :itemId FOR UPDATE',
+      {
+        replacements: { itemId },
+        type: QueryTypes.SELECT,
+        ...(transaction ? { transaction } : {}),
+      },
+    )
+    const row = rows[0]
+    return row !== undefined && row.inactive_at === null
   }
 
   // `item/deleted` é terminal (design.md D28/D29): marca o vínculo inativo sem tentar reler o Item.

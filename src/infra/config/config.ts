@@ -32,6 +32,14 @@ export type DatabaseConnectionConfig = {
   dialectOptions: Record<string, unknown>
 }
 
+export type InvestmentSyncConfig = {
+  enabled: boolean
+  discoveryIntervalMs: number
+  transactionsIntervalMs: number
+  transactionsBatchSize: number
+  scheduleDelayMs: number
+}
+
 export type Config = {
   port: number
   jwtSecret: string
@@ -42,6 +50,7 @@ export type Config = {
   /** Base64 de 32 bytes, já validado. Registrado no container (`register.ts`) e passado por
    * parâmetro a `encryptSecret`/`decryptSecret` no ponto de uso — nunca lido de `process.env` ali. */
   credentialEncryptionKey: string
+  investmentSync: InvestmentSyncConfig
   database: DatabaseConnectionConfig
   /** Cópia dos logs no OpenSearch (Aiven). Presente só com `OPENSEARCH_URL` definida, como no `oplab-radar-api`. */
   openSearchLog?: OpenSearchLogConfig
@@ -95,6 +104,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       webhookUrl?: string
       credentialEncryptionKey?: string
       webhookSigningSecrets?: unknown
+      investmentSync?: unknown
     }
   }
   const { main } = source.databases as { main?: Record<string, unknown> }
@@ -127,6 +137,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   // `process.env` sozinho.
   const credentialEncryptionKey = resolveCredentialEncryptionKey(env, config.pluggy?.credentialEncryptionKey)
   assertNoPlaceholder(credentialEncryptionKey, 'pluggy.credentialEncryptionKey', env)
+  const investmentSync = readInvestmentSyncConfig(config.pluggy?.investmentSync)
 
   if (main === undefined) {
     throw new ApplicationError('PLUGGY_CONNECTOR_CONFIG_INVALID', { reason: 'databases main connection is required' })
@@ -138,6 +149,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     webhookUrl,
     webhookSigningSecrets,
     credentialEncryptionKey,
+    investmentSync,
     database: readDatabase(main, env),
     ...readOpenSearchLog(env),
   }
@@ -181,6 +193,67 @@ function readSessionIntrospection(value: {
     throw new ApplicationError('PLUGGY_CONNECTOR_CONFIG_INVALID', { reason: 'http.sessionIntrospection is invalid' })
   }
   return { url: value.url, serviceToken: value.serviceToken, timeoutMs }
+}
+
+const DEFAULT_INVESTMENT_SYNC_CONFIG: InvestmentSyncConfig = {
+  enabled: false,
+  discoveryIntervalMs: 300_000,
+  transactionsIntervalMs: 60_000,
+  transactionsBatchSize: 10,
+  scheduleDelayMs: 180_000,
+}
+
+function readInvestmentSyncConfig(value: unknown): InvestmentSyncConfig {
+  if (value === undefined) {
+    return { ...DEFAULT_INVESTMENT_SYNC_CONFIG }
+  }
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new ApplicationError('PLUGGY_CONNECTOR_CONFIG_INVALID', {
+      reason: 'pluggy.investmentSync must be an object',
+    })
+  }
+  const raw = value as Record<string, unknown>
+
+  const enabled = raw.enabled ?? DEFAULT_INVESTMENT_SYNC_CONFIG.enabled
+  if (typeof enabled !== 'boolean') {
+    throw new ApplicationError('PLUGGY_CONNECTOR_CONFIG_INVALID', {
+      reason: 'pluggy.investmentSync.enabled must be a boolean',
+    })
+  }
+
+  return {
+    enabled,
+    discoveryIntervalMs: readPositiveInteger(
+      raw.discoveryIntervalMs,
+      DEFAULT_INVESTMENT_SYNC_CONFIG.discoveryIntervalMs,
+      'pluggy.investmentSync.discoveryIntervalMs',
+    ),
+    transactionsIntervalMs: readPositiveInteger(
+      raw.transactionsIntervalMs,
+      DEFAULT_INVESTMENT_SYNC_CONFIG.transactionsIntervalMs,
+      'pluggy.investmentSync.transactionsIntervalMs',
+    ),
+    transactionsBatchSize: readPositiveInteger(
+      raw.transactionsBatchSize,
+      DEFAULT_INVESTMENT_SYNC_CONFIG.transactionsBatchSize,
+      'pluggy.investmentSync.transactionsBatchSize',
+    ),
+    scheduleDelayMs: readPositiveInteger(
+      raw.scheduleDelayMs,
+      DEFAULT_INVESTMENT_SYNC_CONFIG.scheduleDelayMs,
+      'pluggy.investmentSync.scheduleDelayMs',
+    ),
+  }
+}
+
+function readPositiveInteger(value: unknown, fallback: number, fieldName: string): number {
+  const candidate = value === undefined ? fallback : value
+  if (typeof candidate !== 'number' || !Number.isInteger(candidate) || candidate <= 0) {
+    throw new ApplicationError('PLUGGY_CONNECTOR_CONFIG_INVALID', {
+      reason: `${fieldName} must be a positive integer`,
+    })
+  }
+  return candidate
 }
 
 const WEBHOOK_SIGNING_SECRET_PREFIX = 'whsec_'

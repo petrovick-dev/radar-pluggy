@@ -25,6 +25,7 @@ import { PluggyInvestmentTransactionsGateway } from '../../adapters/gateways/plu
 import { PluggyAccountRep } from '../../adapters/repositories/pluggy-account.rep.js'
 import { PluggyAccountTransactionRep } from '../../adapters/repositories/pluggy-account-transaction.rep.js'
 import { PluggyInvestmentTransactionRep } from '../../adapters/repositories/pluggy-investment-transaction.rep.js'
+import { PluggyInvestmentTransactionScheduleRep } from '../../adapters/repositories/pluggy-investment-transaction-schedule.rep.js'
 import { PluggyHistoryCoverageRep } from '../../adapters/repositories/pluggy-history-coverage.rep.js'
 import { PluggySyncProgressRep } from '../../adapters/repositories/pluggy-sync-progress.rep.js'
 import { PluggyWebhookEventRep } from '../../adapters/repositories/pluggy-webhook-event.rep.js'
@@ -64,6 +65,10 @@ import { RegisterPluggyCredentialInteractor } from '../../interactors/pluggy-cre
 import { CheckPluggyCredentialInteractor } from '../../interactors/pluggy-credential/check/check-pluggy-credential.interactor.js'
 import CheckHealthImpl from '../../adapters/gateways/health/check-health.impl.js'
 import { CheckHealthInteractor } from '../../interactors/health/check/check-health.interactor.js'
+import DiscoverPluggyInvestmentScheduleImpl from '../../adapters/gateways/pluggy-investment-schedule/discover-pluggy-investment-schedule.impl.js'
+import { DiscoverPluggyInvestmentScheduleInteractor } from '../../interactors/pluggy-investment-schedule/discover/discover-pluggy-investment-schedule.interactor.js'
+import SyncPluggyInvestmentTransactionImpl from '../../adapters/gateways/pluggy-investment-transaction/sync-pluggy-investment-transaction.impl.js'
+import { SyncPluggyInvestmentTransactionInteractor } from '../../interactors/pluggy-investment-transaction/sync/sync-pluggy-investment-transaction.interactor.js'
 
 export type GetTransaction = (name: string) => Transaction | null
 export type SetTransaction = (name: string, transaction: Transaction | null) => void
@@ -102,6 +107,8 @@ export type AppContainer = {
   registerPluggyCredentialInteractor: RegisterPluggyCredentialInteractor
   checkPluggyCredentialInteractor: CheckPluggyCredentialInteractor
   checkHealthInteractor: CheckHealthInteractor
+  discoverPluggyInvestmentScheduleInteractor: DiscoverPluggyInvestmentScheduleInteractor
+  syncPluggyInvestmentTransactionInteractor: SyncPluggyInvestmentTransactionInteractor
 
   /** Gateway de caso de uso (impl) */
   syncPluggyPositionImpl: SyncPluggyPositionImpl
@@ -114,6 +121,8 @@ export type AppContainer = {
   registerPluggyCredentialImpl: RegisterPluggyCredentialImpl
   checkPluggyCredentialImpl: CheckPluggyCredentialImpl
   checkHealthImpl: CheckHealthImpl
+  discoverPluggyInvestmentScheduleImpl: DiscoverPluggyInvestmentScheduleImpl
+  syncPluggyInvestmentTransactionImpl: SyncPluggyInvestmentTransactionImpl
 
   /** Gateway de borda (Pluggy) */
   pluggyClientGateway: PluggyClientGateway
@@ -145,6 +154,7 @@ export type AppContainer = {
   pluggyAccountRep: PluggyAccountRep
   pluggyAccountTransactionRep: PluggyAccountTransactionRep
   pluggyInvestmentTransactionRep: PluggyInvestmentTransactionRep
+  pluggyInvestmentTransactionScheduleRep: PluggyInvestmentTransactionScheduleRep
   pluggyHistoryCoverageRep: PluggyHistoryCoverageRep
   pluggySyncProgressRep: PluggySyncProgressRep
   pluggyWebhookEventRep: PluggyWebhookEventRep
@@ -220,6 +230,7 @@ export function setupContainer(config: Config): AppContainerInstance {
     pluggyAccountRep: asClass(PluggyAccountRep).scoped(),
     pluggyAccountTransactionRep: asClass(PluggyAccountTransactionRep).scoped(),
     pluggyInvestmentTransactionRep: asClass(PluggyInvestmentTransactionRep).scoped(),
+    pluggyInvestmentTransactionScheduleRep: asClass(PluggyInvestmentTransactionScheduleRep).scoped(),
     pluggyHistoryCoverageRep: asClass(PluggyHistoryCoverageRep).scoped(),
     pluggySyncProgressRep: asClass(PluggySyncProgressRep).scoped(),
     pluggyWebhookEventRep: asClass(PluggyWebhookEventRep).scoped(),
@@ -245,6 +256,8 @@ export function setupContainer(config: Config): AppContainerInstance {
     registerPluggyCredentialImpl: asClass(RegisterPluggyCredentialImpl).scoped(),
     checkPluggyCredentialImpl: asClass(CheckPluggyCredentialImpl).scoped(),
     checkHealthImpl: asClass(CheckHealthImpl).scoped(),
+    discoverPluggyInvestmentScheduleImpl: asClass(DiscoverPluggyInvestmentScheduleImpl).scoped(),
+    syncPluggyInvestmentTransactionImpl: asClass(SyncPluggyInvestmentTransactionImpl).scoped(),
 
     syncPluggyPositionInteractor: asClass(SyncPluggyPositionInteractor).scoped(),
     readPluggyPositionInteractor: asClass(ReadPluggyPositionInteractor).scoped(),
@@ -256,6 +269,8 @@ export function setupContainer(config: Config): AppContainerInstance {
     registerPluggyCredentialInteractor: asClass(RegisterPluggyCredentialInteractor).scoped(),
     checkPluggyCredentialInteractor: asClass(CheckPluggyCredentialInteractor).scoped(),
     checkHealthInteractor: asClass(CheckHealthInteractor).scoped(),
+    discoverPluggyInvestmentScheduleInteractor: asClass(DiscoverPluggyInvestmentScheduleInteractor).scoped(),
+    syncPluggyInvestmentTransactionInteractor: asClass(SyncPluggyInvestmentTransactionInteractor).scoped(),
   })
 
   container.register({ rootContainer: asValue(container) })

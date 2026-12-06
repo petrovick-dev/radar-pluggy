@@ -164,6 +164,10 @@ export class PluggyWebhookEventRep {
     return this.model.count({ where: { state: 'PENDING' }, ...this.transactionOptions() })
   }
 
+  async countPendingForItem(itemId: string): Promise<number> {
+    return this.model.count({ where: { item_id: itemId, state: 'PENDING' }, ...this.transactionOptions() })
+  }
+
   // Transação vigente do escopo, nunca por parâmetro (arquitetura-camadas, regra 2.4).
   private transactionOptions(): { transaction?: NonNullable<ReturnType<GetTransaction>> } {
     const transaction = this.getTransaction(DB_NAMES.MAIN)

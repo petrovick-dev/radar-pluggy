@@ -131,4 +131,38 @@ describe('PluggyInvestmentTransactionsGateway', () => {
       details: { pluggyCode: 500 },
     })
   })
+
+  it('fetchTransactionPages com startPage > 1 retoma exatamente da página pedida e para quando startPage > totalPages', async () => {
+    const requestedPages: number[] = []
+    const client = fakePluggyClient({
+      fetchInvestmentTransactions: async (_investmentId: string, options: { page: number }) => {
+        requestedPages.push(options.page)
+        return {
+          page: options.page,
+          total: 3,
+          totalPages: 3,
+          results: [validTxPayload(`itx-${options.page}`)],
+        }
+      },
+    })
+
+    const resumed = await collectTx(gateway.fetchTransactionPages('inv-1', client, 2))
+    expect(requestedPages).toEqual([2, 3])
+    expect(resumed.map((item) => item.transactionId)).toEqual(['itx-2', 'itx-3'])
+
+    const outOfRangeClient = fakePluggyClient({
+      fetchInvestmentTransactions: async (_investmentId: string, options: { page: number }) => ({
+        page: options.page,
+        total: 1,
+        totalPages: 1,
+        results: [],
+      }),
+    })
+    const outOfRangePages: PluggyInvestmentTransactionsPageDto[] = []
+    for await (const p of gateway.fetchTransactionPages('inv-1', outOfRangeClient, 3)) {
+      outOfRangePages.push(p)
+    }
+    expect(outOfRangePages).toHaveLength(1)
+    expect(outOfRangePages[0]?.totalPages).toBe(1)
+  })
 })
