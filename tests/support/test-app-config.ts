@@ -12,7 +12,7 @@ export function testAppConfig(): Config {
     credentialEncryptionKey: randomBytes(32).toString('base64'),
     investmentSync: {
       enabled: false,
-      discoveryIntervalMs: 300_000,
+      discoveryIntervalMs: 1_200_000,
       transactionsIntervalMs: 60_000,
       transactionsBatchSize: 10,
       scheduleDelayMs: 180_000,
