@@ -7,8 +7,9 @@ import type {
 } from './discover-pluggy-investment-schedule.types.js'
 
 // Descoberta agendada de ativos por item (`GET /investments?itemId=...`).
-// Apenas alimenta `radar_pluggy_investment_transaction_schedules`, deixando a fotografia de
-// `radar_pluggy_positions` exclusiva de `SyncPluggyPositionInteractor`.
+// Persiste posições atuais (`radar_pluggy_positions`), snapshots (`radar_pluggy_position_snapshots`),
+// raw quando novo ou alterado (`radar_pluggy_position_raw`) e alimenta a fila de transações
+// (`radar_pluggy_investment_transaction_schedules`) na mesma transação.
 export class DiscoverPluggyInvestmentScheduleInteractor {
   private readonly gateway: DiscoverPluggyInvestmentScheduleGateway
 

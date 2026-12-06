@@ -1,8 +1,53 @@
+import { Decimal } from 'decimal.js'
 import { describe, expect, it, vi } from 'vitest'
 import { DiscoverPluggyInvestmentScheduleInteractor } from '../../../../src/interactors/pluggy-investment-schedule/discover/discover-pluggy-investment-schedule.interactor.js'
-import type { DiscoverPluggyInvestmentScheduleGateway } from '../../../../src/interactors/pluggy-investment-schedule/discover/discover-pluggy-investment-schedule.types.js'
+import type {
+  DiscoveredInvestment,
+  DiscoverPluggyInvestmentScheduleGateway,
+} from '../../../../src/interactors/pluggy-investment-schedule/discover/discover-pluggy-investment-schedule.types.js'
 import type { AppContainer } from '../../../../src/infra/bootstrap/register.js'
 import { ApplicationError } from '../../../../src/shared/application-error.js'
+
+function discoveredInvestment(
+  investmentId: string,
+  updatedAt?: Date,
+): DiscoveredInvestment {
+  return {
+    investmentId,
+    itemId: 'item-1',
+    type: 'EQUITY',
+    subtype: 'STOCK',
+    name: `Ativo ${investmentId}`,
+    code: investmentId.toUpperCase(),
+    isin: undefined,
+    currencyCode: 'BRL',
+    balance: new Decimal('1000.00'),
+    quantity: new Decimal('10'),
+    amountOriginal: new Decimal('900.00'),
+    status: 'ACTIVE',
+    institutionName: 'BTG',
+    institutionNumber: undefined,
+    quotaDate: new Date('2026-12-01T00:00:00.000Z'),
+    updatedAt,
+    issuerCnpj: undefined,
+    number: undefined,
+    amountWithdrawal: undefined,
+    amountProfit: undefined,
+    dueDate: undefined,
+    issuer: undefined,
+    issueDate: undefined,
+    purchaseDate: undefined,
+    rate: undefined,
+    rateType: undefined,
+    fixedAnnualRate: undefined,
+    lastMonthRate: undefined,
+    annualRate: undefined,
+    lastTwelveMonthsRate: undefined,
+    owner: undefined,
+    metadata: undefined,
+    raw: { id: investmentId },
+  }
+}
 
 function fakeGateway(overrides: Partial<DiscoverPluggyInvestmentScheduleGateway> = {}): DiscoverPluggyInvestmentScheduleGateway {
   return {
@@ -25,8 +70,8 @@ describe('DiscoverPluggyInvestmentScheduleInteractor', () => {
     const interactor = new DiscoverPluggyInvestmentScheduleInteractor({
       discoverPluggyInvestmentScheduleImpl: fakeGateway({
         readInvestmentsForItem: async () => [
-          { investmentId: 'inv-1', updatedAt: new Date('2026-12-01T00:00:00.000Z') },
-          { investmentId: 'inv-2', updatedAt: undefined },
+          discoveredInvestment('inv-1', new Date('2026-12-01T00:00:00.000Z')),
+          discoveredInvestment('inv-2'),
         ],
         registerDiscoveredInvestments: registerSpy,
       }),
@@ -66,7 +111,7 @@ describe('DiscoverPluggyInvestmentScheduleInteractor', () => {
       discoverPluggyInvestmentScheduleImpl: fakeGateway({
         readInvestmentsForItem: async () => {
           lost = true
-          return [{ investmentId: 'inv-1', updatedAt: undefined }]
+          return [discoveredInvestment('inv-1')]
         },
         registerDiscoveredInvestments: registerSpy,
       }),
@@ -82,7 +127,7 @@ describe('DiscoverPluggyInvestmentScheduleInteractor', () => {
 
     const interactorInactive = new DiscoverPluggyInvestmentScheduleInteractor({
       discoverPluggyInvestmentScheduleImpl: fakeGateway({
-        readInvestmentsForItem: async () => [{ investmentId: 'inv-1', updatedAt: undefined }],
+        readInvestmentsForItem: async () => [discoveredInvestment('inv-1')],
         registerDiscoveredInvestments: async () => ({ created: 0, itemActive: false }),
       }),
     } as unknown as AppContainer)

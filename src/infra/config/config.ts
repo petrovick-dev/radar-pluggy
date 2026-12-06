@@ -197,7 +197,7 @@ function readSessionIntrospection(value: {
 
 const DEFAULT_INVESTMENT_SYNC_CONFIG: InvestmentSyncConfig = {
   enabled: false,
-  discoveryIntervalMs: 300_000,
+  discoveryIntervalMs: 1_200_000,
   transactionsIntervalMs: 60_000,
   transactionsBatchSize: 10,
   scheduleDelayMs: 180_000,

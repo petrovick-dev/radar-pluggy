@@ -16,7 +16,7 @@
     "webhookSigningSecrets": {},
     "investmentSync": {
       "enabled": false,
-      "discoveryIntervalMs": 300000,
+      "discoveryIntervalMs": 1200000,
       "transactionsIntervalMs": 60000,
       "transactionsBatchSize": 10,
       "scheduleDelayMs": 180000
