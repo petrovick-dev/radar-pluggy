@@ -101,13 +101,21 @@ describe('SyncPluggyInvestmentTransactionImpl (MySQL)', () => {
   }
 
   let currentTx: Transaction | null = null
+  const warnLogs: unknown[][] = []
   const fakeSdkClient = {
     fetchInvestmentTransactions: async () => ({ page: 1, total: 0, totalPages: 1, results: [] }),
   }
 
   const baseContainer = {
     db: { Sequelize, connections: { [DB_NAMES.MAIN]: sequelize }, models },
-    logger: { addContext: () => {}, info: () => {}, warn: () => {}, error: () => {} },
+    logger: {
+      addContext: () => {},
+      info: () => {},
+      warn: (...args: unknown[]) => {
+        warnLogs.push(args)
+      },
+      error: () => {},
+    },
     getTransaction: () => currentTx,
     setTransaction: (_name: string, tx: Transaction | null) => {
       currentTx = tx
@@ -163,6 +171,7 @@ describe('SyncPluggyInvestmentTransactionImpl (MySQL)', () => {
 
   afterEach(async () => {
     currentTx = null
+    warnLogs.length = 0
     while (itemIds.length > 0) {
       const id = itemIds.pop()!
       await models.pluggyInvestmentTransactionRaw.destroy({ where: { item_id: id } })
@@ -362,7 +371,9 @@ describe('SyncPluggyInvestmentTransactionImpl (MySQL)', () => {
     } as unknown as AppContainer)
 
     // Rodada 2 (retomada da pág 2): grava D, reseta next_page = 1, estado volta PENDING e last_synced_at permanece NULL.
-    await interactor.execute({ batchSize: 1, scheduleDelayMs: 60_000 })
+    const res2 = await interactor.execute({ batchSize: 1, scheduleDelayMs: 60_000 })
+    expect(res2.data?.schedulesProcessed).toBe(1)
+    expect(res2.data?.schedulesFailed).toBe(0)
     const rowAfterResume = await models.pluggyInvestmentTransactionSchedule.findByPk(claim1!.scheduleId)
     expect(rowAfterResume?.get('state')).toBe('PENDING')
     expect(Number(rowAfterResume?.get('next_page'))).toBe(1)
@@ -374,7 +385,10 @@ describe('SyncPluggyInvestmentTransactionImpl (MySQL)', () => {
       { next_run_at: new Date(Date.now() - 1000) },
       { where: { id: claim1!.scheduleId } },
     )
-    await interactor.execute({ batchSize: 1, scheduleDelayMs: 60_000 })
+    const res3 = await interactor.execute({ batchSize: 1, scheduleDelayMs: 60_000 })
+    expect(res3.data?.schedulesProcessed).toBe(1)
+    expect(res3.data?.schedulesFailed).toBe(0)
+    expect(warnLogs).toHaveLength(0)
 
     const rowFinal = await models.pluggyInvestmentTransactionSchedule.findByPk(claim1!.scheduleId)
     expect(rowFinal?.get('state')).toBe('DONE')
