@@ -1,11 +1,11 @@
 import { ApplicationError } from '../../shared/application-error.js'
 import type { AppContainerInstance } from '../bootstrap/register.js'
 import { createScope } from '../bootstrap/scope.js'
-import { INGESTION_LEASE_TTL_MS, runPluggyItemIngestion } from './pluggy-item-ingestion.js'
+import { INGESTION_LEASE_TTL_MS, runPluggyItemIngestion, type PluggyItemIngestionResult } from './pluggy-item-ingestion.js'
 import { runWithCallContext } from '../tools/call-context.js'
 import type { PluggyWebhookEvent } from '../../entities/pluggy-webhook-event.js'
 import type { PluggyWebhookEventRep } from '../../adapters/repositories/pluggy-webhook-event.rep.js'
-import type { Logger } from '../tools/log/logger.js'
+import type { ErrorLogExtra, Logger } from '../tools/log/logger.js'
 
 // Teto de eventos por drenagem: impede que uma fila grande prenda o processo indefinidamente numa
 // única passada. O que sobrar fica `PENDING` e sai na drenagem seguinte (após a próxima notificação,
@@ -148,27 +148,76 @@ async function processClaimedEvent(
     return 'busy'
   }
 
+  let result: PluggyItemIngestionResult
   try {
-    const result = await runPluggyItemIngestion(container, itemId, trigger, fencingToken)
-    if (result.positionOk && result.historyOk) {
-      await events.markSucceeded(event.requireId(), leaseToken)
-      logger.info('Evento processado')
-      return 'processed'
-    }
-    await events.releaseToPending(event.requireId(), 'PLUGGY_ITEM_INGESTION_PARTIAL_FAILURE', leaseToken)
-    logger.error('Ingestão terminou com falha parcial, evento devolvido à fila', {
-      positionOk: result.positionOk,
-      historyOk: result.historyOk,
-    })
-    return 'stop'
+    result = await runPluggyItemIngestion(container, itemId, trigger, fencingToken)
   } catch (error) {
     await handleFailure(events, event.requireId(), leaseToken, error, logger, 'Ingestão lançou exceção inesperada')
     return 'stop'
   }
+
+  if (result.positionOk && result.historyOk) {
+    try {
+      await events.markSucceeded(event.requireId(), leaseToken)
+      logger.info('Evento processado')
+      return 'processed'
+    } catch (error) {
+      await handleFailure(events, event.requireId(), leaseToken, error, logger, 'Falha ao marcar evento como processado')
+      return 'stop'
+    }
+  }
+
+  const partialErr = new ApplicationError('PLUGGY_ITEM_INGESTION_PARTIAL_FAILURE', {
+    itemId,
+    positionOk: result.positionOk,
+    historyOk: result.historyOk,
+  })
+  safeLogError(logger, 'Ingestão terminou com falha parcial', {
+    err: partialErr,
+    positionOk: result.positionOk,
+    historyOk: result.historyOk,
+  })
+  const released = await events.releaseToPending(
+    event.requireId(),
+    'PLUGGY_ITEM_INGESTION_PARTIAL_FAILURE',
+    leaseToken,
+  )
+  if (!released) {
+    safeLogWarn(logger, 'Não foi possível devolver evento à fila após falha parcial: lease perdido', {
+      itemId,
+      positionOk: result.positionOk,
+      historyOk: result.historyOk,
+    })
+  }
+  return 'stop'
 }
 
 interface WebhookEventRepLike {
   releaseToPending(id: number, errorSummary: string, leaseToken: Date): Promise<boolean>
+}
+
+function safeIsApplicationError(error: unknown): error is ApplicationError {
+  try {
+    return error instanceof ApplicationError
+  } catch {
+    return false
+  }
+}
+
+function safeLogError(logger: Pick<Logger, 'error'>, message: string, extra: ErrorLogExtra): void {
+  try {
+    logger.error(message, extra)
+  } catch {
+    // Falha de writer nunca deve impedir a devolução do evento à fila
+  }
+}
+
+function safeLogWarn(logger: Pick<Logger, 'warn'>, message: string, extra?: Record<string, unknown>): void {
+  try {
+    logger.warn(message, extra)
+  } catch {
+    // Falha de writer nunca deve impedir a continuação da limpeza
+  }
 }
 
 // Falha devolve o evento à fila com o erro resumido — a próxima drenagem tenta de novo. Sem retry
@@ -179,12 +228,15 @@ async function handleFailure(
   eventId: number,
   leaseToken: Date,
   error: unknown,
-  logger: { error(message: string, extra?: unknown): void },
+  logger: Pick<Logger, 'error' | 'warn'>,
   message: string,
 ): Promise<void> {
-  const errorType = error instanceof ApplicationError ? error.errorType : 'PLUGGY_WEBHOOK_PROCESSING_FAILED'
-  await events.releaseToPending(eventId, errorType, leaseToken)
-  logger.error(message, { errorType })
+  const errorType = safeIsApplicationError(error) ? error.errorType : 'PLUGGY_WEBHOOK_PROCESSING_FAILED'
+  safeLogError(logger, message, { err: error, errorType })
+  const released = await events.releaseToPending(eventId, errorType, leaseToken)
+  if (!released) {
+    safeLogWarn(logger, 'Não foi possível devolver evento à fila: lease perdido', { errorType })
+  }
 }
 
 // Dispara a drenagem sem prender quem chamou. Usado depois de responder 2xx à Pluggy: a resposta não

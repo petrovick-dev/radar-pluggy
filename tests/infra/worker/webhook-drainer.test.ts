@@ -1,9 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { drainPluggyWebhookEvents } from '../../../src/infra/worker/webhook-drainer.js'
 import type { AppContainerInstance } from '../../../src/infra/bootstrap/register.js'
 import { PluggyWebhookEvent } from '../../../src/entities/pluggy-webhook-event.js'
 import { ApplicationError } from '../../../src/shared/application-error.js'
 import { currentCallContext } from '../../../src/infra/tools/call-context.js'
+import { createLogger } from '../../../src/infra/tools/log/logger.js'
 
 const ITEM_ID = '00000000-0000-0000-0000-000000000001'
 const LEASE = new Date('2026-09-03T10:10:00.000Z')
@@ -335,5 +336,187 @@ describe('drainPluggyWebhookEvents', () => {
 
     expect(calls.ran).toEqual(['position', 'history'])
     expect(calls.released).toEqual([{ id: 1, errorSummary: 'PLUGGY_ITEM_INGESTION_PARTIAL_FAILURE' }])
+  })
+
+  it('falha parcial com createLogger real: loga extra.error antes de devolver à fila e emite warn quando lease foi perdido', async () => {
+    const written: Record<string, unknown>[] = []
+    const eventsOrder: string[] = []
+    let releaseReturns = true
+    let loggerThrows = false
+
+    const makeContainer = () =>
+      ({
+        createScope: () => ({
+          register: () => {},
+          resolve: (key: string) => {
+            if (key === 'logger') {
+              return createLogger((level, line) => {
+                eventsOrder.push(`log:${level}`)
+                if (loggerThrows) {
+                  throw new Error('writer falhou')
+                }
+                written.push(JSON.parse(line) as Record<string, unknown>)
+              })
+            }
+            if (key === 'pluggyWebhookEventRep') {
+              return {
+                reclaimExpiredLeases: async () => 0,
+                claimNextPending: async () =>
+                  eventsOrder.includes('release') ? undefined : { event: event(1), leaseToken: LEASE },
+                markSucceeded: async () => true,
+                releaseToPending: async () => {
+                  eventsOrder.push('release')
+                  return releaseReturns
+                },
+              }
+            }
+            if (key === 'pluggyItemIngestionLeaseRep') {
+              return {
+                tryAcquire: async () => 1,
+                renew: async () => true,
+                isHeld: async () => false,
+                release: async () => true,
+              }
+            }
+            if (key === 'pluggyCredentialItemRep') {
+              return { findByItemId: async () => ({ itemId: ITEM_ID, inactiveAt: undefined }) }
+            }
+            if (key === 'syncPluggyPositionInteractor') {
+              return { execute: async () => ({ error: new ApplicationError('PLUGGY_ITEMS_UPSTREAM_ERROR') }) }
+            }
+            return { execute: async () => ({ data: {} }) }
+          },
+        }),
+      }) as unknown as AppContainerInstance
+
+    releaseReturns = false
+    await drainPluggyWebhookEvents(makeContainer(), 'WEBHOOK')
+
+    expect(eventsOrder.lastIndexOf('log:error')).toBeLessThan(eventsOrder.indexOf('release'))
+    const errorEntries = written.filter((entry) => entry.level === 'error')
+    expect(errorEntries[0]).toMatchObject({
+      message: 'Sincronização de posição falhou',
+      extra: {
+        error: {
+          name: 'ApplicationError',
+          errorType: 'PLUGGY_ITEMS_UPSTREAM_ERROR',
+        },
+      },
+    })
+    expect(errorEntries[1]).toMatchObject({
+      message: 'Ingestão terminou com falha parcial',
+      extra: {
+        positionOk: false,
+        historyOk: true,
+        error: {
+          name: 'ApplicationError',
+          errorType: 'PLUGGY_ITEM_INGESTION_PARTIAL_FAILURE',
+          message: 'PLUGGY_ITEM_INGESTION_PARTIAL_FAILURE',
+          details: { itemId: ITEM_ID, positionOk: false, historyOk: true },
+        },
+      },
+    })
+    expect(written.some((entry) => entry.level === 'warn')).toBe(true)
+
+    eventsOrder.length = 0
+    written.length = 0
+    releaseReturns = true
+    loggerThrows = true
+    await expect(drainPluggyWebhookEvents(makeContainer(), 'WEBHOOK')).resolves.toBe(0)
+    expect(eventsOrder).toContain('release')
+  })
+
+  it('falha parcial não chama releaseToPending duas vezes quando releaseToPending rejeita', async () => {
+    const releaseSpy = vi.fn(async () => {
+      throw new Error('erro ao devolver fila')
+    })
+    const { container } = buildContainer([event(1)], {
+      position: { error: new ApplicationError('PLUGGY_ITEMS_UPSTREAM_ERROR') },
+    })
+    const origCreateScope = container.createScope.bind(container)
+    const wrappedContainer = {
+      createScope: () => {
+        const s = origCreateScope()
+        return {
+          ...s,
+          resolve: (key: string) => {
+            if (key === 'pluggyWebhookEventRep') {
+              const rep = s.resolve(key as never) as Record<string, unknown>
+              return { ...rep, releaseToPending: releaseSpy }
+            }
+            return s.resolve(key as never)
+          },
+        }
+      },
+    } as unknown as AppContainerInstance
+
+    await expect(drainPluggyWebhookEvents(wrappedContainer, 'WEBHOOK')).rejects.toThrow('erro ao devolver fila')
+    expect(releaseSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('handleFailure loga exceção original antes de releaseToPending mesmo se releaseToPending rejeitar, e emite warn se false', async () => {
+    const written: Record<string, unknown>[] = []
+    let releaseMode: 'false' | 'reject' = 'false'
+
+    const makeContainer = () =>
+      ({
+        createScope: () => ({
+          register: () => {},
+          resolve: (key: string) => {
+            if (key === 'logger') {
+              return createLogger((_level, line) => {
+                written.push(JSON.parse(line) as Record<string, unknown>)
+              })
+            }
+            if (key === 'pluggyWebhookEventRep') {
+              return {
+                reclaimExpiredLeases: async () => 0,
+                claimNextPending: async () => ({ event: event(1, 'item/deleted'), leaseToken: LEASE }),
+                markSucceeded: async () => true,
+                releaseToPending: async () => {
+                  if (releaseMode === 'reject') {
+                    throw new Error('banco indisponível no release')
+                  }
+                  return false
+                },
+              }
+            }
+            if (key === 'pluggyCredentialItemRep') {
+              return {
+                markInactive: async () => {
+                  throw new Error('erro original no terminal')
+                },
+              }
+            }
+            throw new Error(`unexpected key ${key}`)
+          },
+        }),
+      }) as unknown as AppContainerInstance
+
+    await drainPluggyWebhookEvents(makeContainer(), 'WEBHOOK')
+    expect(written.find((entry) => entry.level === 'error')).toMatchObject({
+      message: 'Falha ao marcar item terminal',
+      extra: {
+        errorType: 'PLUGGY_WEBHOOK_PROCESSING_FAILED',
+        error: {
+          name: 'Error',
+          message: 'erro original no terminal',
+          stack: expect.stringContaining('erro original no terminal'),
+        },
+      },
+    })
+    expect(written.some((entry) => entry.level === 'warn')).toBe(true)
+
+    written.length = 0
+    releaseMode = 'reject'
+    await expect(drainPluggyWebhookEvents(makeContainer(), 'WEBHOOK')).rejects.toThrow('banco indisponível no release')
+    expect(written.find((entry) => entry.level === 'error')).toMatchObject({
+      message: 'Falha ao marcar item terminal',
+      extra: {
+        error: {
+          message: 'erro original no terminal',
+        },
+      },
+    })
   })
 })

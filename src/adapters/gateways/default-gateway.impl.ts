@@ -2,7 +2,7 @@ import type { Transaction } from 'sequelize'
 import { DB_NAMES, type DB } from '../../infra/db/models.js'
 import type { AppContainer, GetTransaction, SetTransaction } from '../../infra/bootstrap/register.js'
 import type { DefaultInteractorGateway } from '../../interactors/default/default-interactor.types.js'
-import type { Logger } from '../../infra/tools/log/logger.js'
+import type { ErrorLogExtra, Logger } from '../../infra/tools/log/logger.js'
 
 // Base de todo gateway de caso de uso — mesma classe do `oplab-radar-api`
 // (`adapters/gateways/default-gateway.impl.ts`). Duas responsabilidades, as duas do lado de fora do
@@ -71,7 +71,7 @@ export default class DefaultInteractorGatewayImpl implements DefaultInteractorGa
     this.logger.warn(message, extra)
   }
 
-  logError(message: string, extra?: unknown): void {
+  logError(message: string, extra: ErrorLogExtra): void {
     this.logger.error(message, extra)
   }
 

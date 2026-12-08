@@ -210,22 +210,24 @@ export class SyncPluggyPositionInteractor {
 
       const pageData = await readPage(page)
       if (pageData.page !== page) {
-        this.gateway.logError('Página devolvida diferente da requisitada', { errorType: errorTypes.pageMismatch })
-        return {
-          error: new ApplicationError(errorTypes.pageMismatch, { itemId, requestedPage: page, receivedPage: pageData.page }),
-        }
+        const err = new ApplicationError(errorTypes.pageMismatch, {
+          itemId,
+          requestedPage: page,
+          receivedPage: pageData.page,
+        })
+        this.gateway.logError('Página devolvida diferente da requisitada', { err })
+        return { error: err }
       }
       if (page === 1) {
         totalPages = pageData.totalPages
       } else if (pageData.totalPages !== totalPages) {
-        this.gateway.logError('totalPages mudou durante a varredura', { errorType: errorTypes.totalPagesChanged })
-        return {
-          error: new ApplicationError(errorTypes.totalPagesChanged, {
-            itemId,
-            expectedTotalPages: totalPages,
-            receivedTotalPages: pageData.totalPages,
-          }),
-        }
+        const err = new ApplicationError(errorTypes.totalPagesChanged, {
+          itemId,
+          expectedTotalPages: totalPages,
+          receivedTotalPages: pageData.totalPages,
+        })
+        this.gateway.logError('totalPages mudou durante a varredura', { err })
+        return { error: err }
       }
       items.push(...pageData.results)
       page++

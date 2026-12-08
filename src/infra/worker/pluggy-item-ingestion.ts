@@ -185,7 +185,7 @@ async function runIndependently(
   try {
     const result = await execute()
     if (result.error) {
-      logger.error(`${label} falhou`, { error: result.error })
+      logger.error(`${label} falhou`, { err: result.error })
       return false
     }
     return true

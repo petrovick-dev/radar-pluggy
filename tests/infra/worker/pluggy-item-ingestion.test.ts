@@ -3,6 +3,7 @@ import { runPluggyItemIngestion } from '../../../src/infra/worker/pluggy-item-in
 import type { AppContainerInstance } from '../../../src/infra/bootstrap/register.js'
 import { ApplicationError } from '../../../src/shared/application-error.js'
 import { currentCallContext, runWithCallContext } from '../../../src/infra/tools/call-context.js'
+import { createLogger } from '../../../src/infra/tools/log/logger.js'
 
 type LeaseCalls = {
   tryAcquire: { itemId: string; trigger: string; ttlMs: number }[]
@@ -265,5 +266,65 @@ describe('runPluggyItemIngestion', () => {
     )
 
     expect(contextSeen).toEqual({ trigger: 'WEBHOOK', webhookEventId: '99' })
+  })
+
+  it('loga erro completo via createLogger real quando etapa devolve { error } ou lança exceção', async () => {
+    const written: Record<string, unknown>[] = []
+    const scope = {
+      register: () => {},
+      resolve: (key: string) => {
+        if (key === 'logger') {
+          return createLogger((_level, line) => {
+            written.push(JSON.parse(line) as Record<string, unknown>)
+          })
+        }
+        if (key === 'pluggyItemIngestionLeaseRep') {
+          return { tryAcquire: async () => 1, renew: async () => true, release: async () => true }
+        }
+        if (key === 'syncPluggyPositionInteractor') {
+          return {
+            execute: async () => ({
+              error: new ApplicationError('PLUGGY_CONSENT_REVOKED', { itemId: 'item-1' }),
+            }),
+          }
+        }
+        if (key === 'loadPluggyHistoryInteractor') {
+          return {
+            execute: async () => {
+              throw new Error('falha inesperada no histórico')
+            },
+          }
+        }
+        throw new Error(`chave inesperada: ${key}`)
+      },
+    }
+    const container = { createScope: () => scope } as unknown as AppContainerInstance
+
+    const result = await runPluggyItemIngestion(container, 'item-1', 'WEBHOOK')
+
+    expect(result).toEqual({ attempted: true, positionOk: false, historyOk: false })
+    const errors = written.filter((entry) => entry.level === 'error')
+    expect(errors).toHaveLength(2)
+    expect(errors[0]).toMatchObject({
+      message: 'Sincronização de posição falhou',
+      extra: {
+        error: {
+          name: 'ApplicationError',
+          errorType: 'PLUGGY_CONSENT_REVOKED',
+          message: 'PLUGGY_CONSENT_REVOKED',
+          stack: expect.stringContaining('PLUGGY_CONSENT_REVOKED'),
+        },
+      },
+    })
+    expect(errors[1]).toMatchObject({
+      message: 'Carga de histórico lançou uma exceção inesperada',
+      extra: {
+        error: {
+          name: 'Error',
+          message: 'falha inesperada no histórico',
+          stack: expect.stringContaining('falha inesperada no histórico'),
+        },
+      },
+    })
   })
 })

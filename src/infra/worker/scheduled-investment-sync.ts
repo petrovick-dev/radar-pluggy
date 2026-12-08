@@ -1,3 +1,4 @@
+import { ApplicationError } from '../../shared/application-error.js'
 import type { AppContainerInstance } from '../bootstrap/register.js'
 import { createScope } from '../bootstrap/scope.js'
 import type { InvestmentSyncConfig } from '../config/config.js'
@@ -150,7 +151,14 @@ async function discoverItemWithLease(
         shouldStop,
       })
       if (result.error) {
-        cycleLogger.error('Descoberta agendada do item terminou com erro', { itemId, error: result.error })
+        if (
+          !(
+            result.error instanceof ApplicationError &&
+            result.error.errorType === 'PLUGGY_INVESTMENT_SCHEDULE_DISCOVERY_STOPPED'
+          )
+        ) {
+          cycleLogger.error('Descoberta agendada do item terminou com erro', { itemId, err: result.error })
+        }
       }
     } finally {
       lease.stopHeartbeat()
@@ -186,7 +194,7 @@ export async function runTransactionsCycle(
       shouldStop,
     })
     if (result.error) {
-      logger.error('Ciclo agendado de transações de investimento falhou', { error: result.error })
+      logger.error('Ciclo agendado de transações de investimento falhou', { err: result.error })
     }
   })
 }

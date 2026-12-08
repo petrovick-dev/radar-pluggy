@@ -257,10 +257,10 @@ export class SyncPluggyInvestmentTransactionInteractor {
         : formatErrorSummary(err)
 
       this.gateway.logError('Falha ao sincronizar transações do ativo agendado', {
+        err,
         scheduleId: claimed.scheduleId,
         itemId: claimed.itemId,
         investmentId: claimed.investmentId,
-        errorSummary,
       })
 
       await this.tryFailSchedule(claimed.scheduleId, claimed.lockToken, scheduleDelayMs, errorSummary, resetPage)

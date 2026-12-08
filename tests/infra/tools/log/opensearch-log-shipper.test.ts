@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createLogger } from '../../../../src/infra/tools/log/logger.js'
 import { OpenSearchLogShipper } from '../../../../src/infra/tools/log/opensearch-log-shipper.js'
 
 type Sent = { url: string; headers: Record<string, string>; body: string }
@@ -178,5 +179,30 @@ describe('OpenSearchLogShipper', () => {
     await writer.close()
 
     expect(stderr).toHaveBeenCalledWith('Error sending logs to OpenSearch (Aiven)', expect.stringMatching(/timeout|aborted/i))
+  })
+
+  it('envia linha de erro gerada por createLogger no _bulk NDJSON com extra.error completo', async () => {
+    const { sent, fetchImpl } = fakeFetch()
+    const writer = shipper(fetchImpl)
+    const logger = createLogger(writer.write)
+
+    logger.error('erro integrado', { itemId: 'item-1', err: new Error('falha real') })
+    await writer.close()
+
+    const docs = documents(only(sent).body)
+    expect(docs).toHaveLength(2)
+    expect(docs[1]).toMatchObject({
+      '@timestamp': expect.stringMatching(/^\d{4}-\d{2}-\d{2}T.*Z$/),
+      level: 'error',
+      message: 'erro integrado',
+      extra: {
+        itemId: 'item-1',
+        error: {
+          name: 'Error',
+          message: 'falha real',
+          stack: expect.stringContaining('falha real'),
+        },
+      },
+    })
   })
 })
