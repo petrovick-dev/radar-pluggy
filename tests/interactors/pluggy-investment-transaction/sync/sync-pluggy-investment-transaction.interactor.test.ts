@@ -169,13 +169,16 @@ describe('SyncPluggyInvestmentTransactionInteractor', () => {
 
   it('formata pluggyCode 429 em last_error preservando next_page, e reseta paginação quando startPage > totalPages', async () => {
     const failSpy = vi.fn(async () => {})
+    const errorLogs: unknown[] = []
+    const thrownUpstream = new ApplicationError('PLUGGY_INVESTMENT_TRANSACTIONS_UPSTREAM_ERROR', { pluggyCode: 429 })
     const queue = [claimed({ scheduleId: 1, nextPage: 3 }), claimed({ scheduleId: 2, nextPage: 4 })]
 
     const gateway = baseGateway({
+      logError: (_message, extra) => errorLogs.push(extra),
       claimNextDueSchedule: async ({ excludeIds }) => queue.find((item) => !excludeIds.includes(item.scheduleId)),
       async *readTransactionPages(_itemId, _invId, startPage) {
         if (startPage === 3) {
-          throw new ApplicationError('PLUGGY_INVESTMENT_TRANSACTIONS_UPSTREAM_ERROR', { pluggyCode: 429 })
+          throw thrownUpstream
         }
         yield page(4, 2, [])
       },
@@ -187,6 +190,9 @@ describe('SyncPluggyInvestmentTransactionInteractor', () => {
     } as unknown as AppContainer).execute({ batchSize: 2, scheduleDelayMs: 180_000 })
 
     expect(output.data?.schedulesFailed).toBe(2)
+    expect(errorLogs).toHaveLength(1)
+    expect((errorLogs[0] as { err?: unknown }).err).toBe(thrownUpstream)
+    expect(errorLogs[0]).toMatchObject({ scheduleId: 1, itemId: 'item-1', investmentId: 'inv-1' })
     expect(failSpy).toHaveBeenNthCalledWith(1, {
       scheduleId: 1,
       lockToken: expect.any(Date),

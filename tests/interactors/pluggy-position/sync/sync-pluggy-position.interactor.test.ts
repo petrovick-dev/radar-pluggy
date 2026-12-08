@@ -452,20 +452,25 @@ describe('SyncPluggyPositionInteractor', () => {
   })
 
   it('página devolvida diferente da requisitada recusa sem persistir', async () => {
+    const errorLogs: unknown[] = []
     const { gateway, calls } = buildGateway({
+      logError: (_message, extra) => errorLogs.push(extra),
       readInvestmentsPage: async () => page([investment()], { page: 9, totalPages: 2 }),
     })
 
     const result = await buildInteractor(gateway).execute({ itemId: ITEM_ID })
 
     expect(result.error?.errorType).toBe('PLUGGY_INVESTMENTS_PAGE_MISMATCH')
+    expect((errorLogs[0] as { err?: unknown })?.err).toBe(result.error)
     expect(calls.saved).toEqual([])
     expect(calls.itemStates).toEqual([])
   })
 
   it('totalPages mudando durante a varredura recusa sem persistir', async () => {
     let call = 0
+    const errorLogs: unknown[] = []
     const { gateway, calls } = buildGateway({
+      logError: (_message, extra) => errorLogs.push(extra),
       readInvestmentsPage: async (_itemId, requestedPage) => {
         call++
         return page([investment()], { page: requestedPage, totalPages: call === 1 ? 3 : 5 })
@@ -475,6 +480,7 @@ describe('SyncPluggyPositionInteractor', () => {
     const result = await buildInteractor(gateway).execute({ itemId: ITEM_ID })
 
     expect(result.error?.errorType).toBe('PLUGGY_INVESTMENTS_TOTAL_PAGES_CHANGED')
+    expect((errorLogs[0] as { err?: unknown })?.err).toBe(result.error)
     expect(calls.saved).toEqual([])
     expect(calls.itemStates).toEqual([])
   })

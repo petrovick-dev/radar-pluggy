@@ -267,6 +267,7 @@ describe('AcceptPluggyWebhookInteractor', () => {
     expect(enqueued).toEqual([])
     expect(outcomes).toEqual([{ deliveryId: 91, hmac: 'VALID', reason: 'PAYLOAD_INCOMPLETE', httpStatus: 503 }])
     expect(errorLogs[0]?.extra).toMatchObject({ reason: 'PAYLOAD_INCOMPLETE', httpStatus: 503 })
+    expect((errorLogs[0]?.extra as { err?: unknown })?.err).toBe(result.error)
   })
 
   it('propaga cada motivo de recusa de vínculo/credencial como error (503) sem usar warn', async () => {

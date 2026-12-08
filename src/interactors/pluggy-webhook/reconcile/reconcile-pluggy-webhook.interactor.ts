@@ -37,6 +37,7 @@ export class ReconcilePluggyWebhookInteractor {
         } catch (err) {
           failed++
           this.gateway.logError('Falha ao provisionar webhook de uma credencial', {
+            err,
             credentialId: state.credentialId,
             errorType: err instanceof ApplicationError ? err.errorType : 'UNEXPECTED',
           })

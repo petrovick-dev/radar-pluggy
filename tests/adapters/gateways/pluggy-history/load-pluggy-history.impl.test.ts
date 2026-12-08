@@ -730,9 +730,15 @@ describe('LoadPluggyHistoryImpl.readCashSources', () => {
     let secondPageRequested = false
     let checks = 0
 
+    const errorLogs: unknown[] = []
     const container = {
       db: { models: {} },
-      logger: { addContext: () => {}, info: () => {}, warn: () => {}, error: () => {} },
+      logger: {
+        addContext: () => {},
+        info: () => {},
+        warn: () => {},
+        error: (_message: string, extra: unknown) => errorLogs.push(extra),
+      },
       getTransaction: () => null,
       setTransaction: () => {},
       pluggyItemCredentialResolver: { clientFor: async () => fakeSdkClient },
@@ -752,9 +758,14 @@ describe('LoadPluggyHistoryImpl.readCashSources', () => {
         return checks > 1
       },
     }
-    await expect(impl.readCashSources(itemId, leaseGuard)).rejects.toMatchObject({
-      errorType: 'PLUGGY_ITEM_INGESTION_LEASE_LOST',
-    })
+    let caught: unknown
+    try {
+      await impl.readCashSources(itemId, leaseGuard)
+    } catch (err) {
+      caught = err
+    }
+    expect(caught).toMatchObject({ errorType: 'PLUGGY_ITEM_INGESTION_LEASE_LOST' })
+    expect((errorLogs[0] as { err?: unknown })?.err).toBe(caught)
     expect(secondPageRequested).toBe(false)
   })
 })

@@ -314,8 +314,9 @@ export default class LoadPluggyHistoryImpl extends DefaultInteractorGatewayImpl 
     if (!leaseGuard?.isLost()) {
       return
     }
-    this.logError('Lease de ingestão perdido, paginação de histórico interrompida antes de nova página', { itemId })
-    throw new ApplicationError('PLUGGY_ITEM_INGESTION_LEASE_LOST', { itemId })
+    const err = new ApplicationError('PLUGGY_ITEM_INGESTION_LEASE_LOST', { itemId })
+    this.logError('Lease de ingestão perdido, paginação de histórico interrompida antes de nova página', { err, itemId })
+    throw err
   }
 }
 

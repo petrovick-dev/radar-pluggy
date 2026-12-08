@@ -162,8 +162,9 @@ export class AcceptPluggyWebhookInteractor {
     hmac: WebhookHmacStatus,
   ): Promise<AcceptPluggyWebhookOutput> {
     await this.gateway.recordDeliveryOutcome(deliveryId, { hmac, reason, httpStatus: 503 })
-    this.gateway.logError('Notificação recusada', { reason, hmac, httpStatus: 503, deliveryId })
-    return { error: new ApplicationError('PLUGGY_WEBHOOK_NOT_ACCEPTED', { reason }) }
+    const err = new ApplicationError('PLUGGY_WEBHOOK_NOT_ACCEPTED', { reason })
+    this.gateway.logError('Notificação recusada', { err, reason, hmac, httpStatus: 503, deliveryId })
+    return { error: err }
   }
 
   private attachLogContext(input: AcceptPluggyWebhookInput, parsed: ParsedWebhookFields | undefined): void {

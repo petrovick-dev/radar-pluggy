@@ -9,16 +9,22 @@ import { ApplicationError } from '../../../../src/shared/application-error.js'
 
 function build(states: CredentialWebhookState[], failFor: number[] = []) {
   const provisioned: number[] = []
+  const errorLogs: unknown[] = []
+  const thrownErrors = new Map<number, ApplicationError>()
 
   const gateway: ReconcilePluggyWebhookGateway = {
     addContext: () => {},
     logInfo: () => {},
     logWarn: () => {},
-    logError: () => {},
+    logError: (_message, extra) => {
+      errorLogs.push(extra)
+    },
     listCredentialWebhookStates: async () => states,
     provisionWebhook: async (credentialId) => {
       if (failFor.includes(credentialId)) {
-        throw new ApplicationError('PLUGGY_WEBHOOKS_UPSTREAM_ERROR', { status: 400 })
+        const err = new ApplicationError('PLUGGY_WEBHOOKS_UPSTREAM_ERROR', { status: 400 })
+        thrownErrors.set(credentialId, err)
+        throw err
       }
       provisioned.push(credentialId)
     },
@@ -28,7 +34,7 @@ function build(states: CredentialWebhookState[], failFor: number[] = []) {
     reconcilePluggyWebhookImpl: gateway,
   } as unknown as AppContainer)
 
-  return { interactor, provisioned }
+  return { interactor, provisioned, errorLogs, thrownErrors }
 }
 
 describe('ReconcilePluggyWebhookInteractor', () => {
@@ -45,7 +51,7 @@ describe('ReconcilePluggyWebhookInteractor', () => {
   })
 
   it('falha numa credencial não impede as outras de receberem gatilho', async () => {
-    const { interactor, provisioned } = build(
+    const { interactor, provisioned, errorLogs, thrownErrors } = build(
       [
         { credentialId: 1, provisioned: false },
         { credentialId: 2, provisioned: false },
@@ -58,6 +64,9 @@ describe('ReconcilePluggyWebhookInteractor', () => {
 
     expect(result.data).toEqual({ provisioned: 2, updated: 0, failed: 1 })
     expect(provisioned).toEqual([1, 3])
+    expect(errorLogs).toHaveLength(1)
+    expect(errorLogs[0]).toMatchObject({ credentialId: 2, errorType: 'PLUGGY_WEBHOOKS_UPSTREAM_ERROR' })
+    expect((errorLogs[0] as { err?: unknown }).err).toBe(thrownErrors.get(2))
   })
 
   it('rodar duas vezes seguidas é inofensivo — a operação é idempotente por desenho', async () => {

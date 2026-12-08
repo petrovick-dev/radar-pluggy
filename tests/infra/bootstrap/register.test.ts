@@ -133,7 +133,7 @@ describe('container do processo', () => {
 
     expect(() => logger.info('log de teste')).not.toThrow()
     expect(() => logger.warn('log de teste')).not.toThrow()
-    expect(() => logger.error('log de teste')).not.toThrow()
+    expect(() => logger.error('log de teste', new Error('erro de teste'))).not.toThrow()
   })
 
   it('cada escopo tem seu próprio detentor de transação', () => {
